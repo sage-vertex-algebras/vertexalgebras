@@ -1043,8 +1043,12 @@ class VertexAlgebraSubmodule(VertexAlgebraModule):
                         rows.append(r)
                     elif any(inside):
                         raise ValueError('{} is not graded'.format(self))
-            if rows:
-                ech.insert_many(rows)
+            # rows of different pieces have disjoint keys, so together they
+            # are reduced echelon: single inserts only append them (a batch
+            # would eliminate them again on the dense backend, 8x slower on
+            # 14623 rows of D4 at level -2)
+            for r in rows:
+                ech.insert(r)
         return SubspaceWeightSpace(self, self, weight, horizontal_grade, ech, self._to_dict)
 
     def _is_simple(self):
@@ -1244,6 +1248,7 @@ class FinitelyGeneratedSubmodule(VertexAlgebraSubmodule):
         self._gens = []
         self._N = None          # the closure under non-raising modes
         self._S = {}            # degree -> (echelon, vecs, provenance)
+        self._reach = (-1, frozenset())  # (degree bound, pieces reachable)
         self._init_submodule(M)
         if self._whole or self._zero:
             return
@@ -1524,6 +1529,43 @@ class FinitelyGeneratedSubmodule(VertexAlgebraSubmodule):
         self._N = store
         return store
 
+    def _reachable(self, d):
+        r"""
+        The pieces of degree at most ``d`` reachable from those of the
+        closure (:meth:`_closure`) by raising modes: the only pieces where the
+        submodule can be nonzero.  Cached for the largest ``d`` asked so far.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); L = V.gen('L')
+            sage: M = V.verma_module(0); v = M.highest_weight_vector()
+            sage: N = M.submodule([L.mode(v, -2)], names=['w'])
+            sage: sorted(N._reachable(5))
+            [(0, None), (1, None), (2, None), (3, None), (4, None), (5, None)]
+        """
+        D, reach = self._reach
+        if d <= D:
+            return reach
+        steps = []
+        for xi, (_, _, h, sh) in enumerate(self._X):
+            # raising modes: degree h - n - 1 in (0, d]
+            for n in range(ceil(h - 1 - d), ceil(h - 1)):
+                steps.append((h - n - 1, sh))
+        reach = {p for p in self._closure() if p[0] <= d}
+        todo = list(reach)
+        while todo:
+            w, G = todo.pop()
+            for deg, sh in steps:
+                if w + deg <= d:
+                    p2 = (w + deg, self._shift(G, sh))
+                    if p2 not in reach:
+                        reach.add(p2)
+                        todo.append(p2)
+        reach = frozenset(reach)
+        self._reach = (d, reach)
+        return reach
+
     @_gc_paused
     def _space(self, p):
         r"""
@@ -1548,17 +1590,51 @@ class FinitelyGeneratedSubmodule(VertexAlgebraSubmodule):
             return sp
         w, G = p
         sp = self._new_space(ordered=True)
-        if w >= 0:
+        reach = self._reachable(w) if w >= 0 else ()
+        if p in reach:
             cands = []
             n0 = self._closure().get(p)
             if n0 is not None:
                 cands.extend(zip(n0[1], n0[2]))
+            # Only ORDERED raising words: x_(n) acts on the vectors whose
+            # outermost raising mode is <= (xi, n) (those of the closure
+            # have none).  They span (sort the words by the commutators, as
+            # in the module docstring), and the candidates go in with the
+            # closure first, then by increasing outermost mode (the loop
+            # order), so at every piece the vectors kept with outermost mode
+            # <= m span the ordered words up to m.  All the actions in one
+            # batch (an engine call where the module has one).
+            hs = [x[2] for x in self._X]
+            vecs, tasks, provs, offsets = [], [], [], {}
+            S = self._S
             for xi, (_, _, h, sh) in enumerate(self._X):
+                G2 = self._shift(G, sh, -1)
                 # raising: 0 < h - n - 1 <= w
                 for n in range(ceil(h - 1 - w), ceil(h - 1)):
-                    sub = self._space((w - (h - n - 1), self._shift(G, sh, -1)))
-                    for y, (j, word) in zip(sub[1], sub[2]):
-                        cands.append((self._act(xi, n, y), (j, ((xi, n),) + word)))
+                    p2 = (w - (h - n - 1), G2)
+                    if p2 not in reach:
+                        continue                # nothing there
+                    sub = S.get(p2)
+                    if sub is None:
+                        sub = self._space(p2)
+                    off = offsets.get(p2)
+                    if off is None:
+                        off = offsets[p2] = len(vecs)
+                        vecs.extend(sub[1])
+                    for k, (j, word) in enumerate(sub[2]):
+                        if word:
+                            yi, m = word[0]
+                            if hs[yi] - m - 1 > 0 and (yi, m) > (xi, n):
+                                continue        # not ordered
+                        tasks.append((xi, n, off + k))
+                        provs.append((j, ((xi, n),) + word))
+            M = self._ambient_module
+            out = M._action_raw_batch([x[1] for x in self._X], vecs, tasks) if tasks else []
+            if out is None:
+                out = [self._act(xi, n, vecs[v]) for xi, n, v in tasks]
+            else:
+                out = [{k: c for k, c in d.items() if c} for d in out]
+            cands.extend(zip(out, provs))
             self._add_many(sp, cands)
         self._S[p] = sp
         return sp
