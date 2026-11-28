@@ -1906,7 +1906,8 @@ class VertexAlgebras(Category_over_base_ring):
                 Zhu's ``C_2`` algebra ``R_V = V / C_2(V)`` [Zhu1996]_, a
                 :class:`c2_algebra.C2Algebra`: a (super)commutative algebra
                 with a Poisson bracket, computed exactly weight by weight
-                (finite dimensional weight spaces needed).
+                (and grade by grade for a horizontal grading: finite
+                dimensional spaces of fixed weight and grade needed).
 
                 EXAMPLES::
 

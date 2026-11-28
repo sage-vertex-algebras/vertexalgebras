@@ -28,6 +28,18 @@ is finite linear algebra in the weight space ``V_h``.  This module computes
 library whose weight spaces are finite dimensional (universal algebras,
 quotients, subalgebras, lattice and tensor product algebras, ...).
 
+**Horizontal gradings.** If ``V`` has a horizontal grading by an abelian
+group (``V.with_horizontal_grading``), then ``C_2(V)`` is a graded
+subspace, ``R_V`` is graded by weight and grade, and everything above is
+done in the spaces ``V_{h,G}`` of weight ``h`` and grade ``G``: the
+strong generators are split into homogeneous components, and ``s_(-n) v``
+of grade ``G`` needs ``v`` of grade ``G - g`` only.  So ``R_V`` is
+computed whenever those spaces are finite dimensional, also when the weight
+spaces are not (the ``beta gamma`` system with ``gamma`` of weight ``0``,
+graded by charge).  The grade is then a further argument
+(``horizontal_grade=``) of ``homogeneous_component_basis``,
+``c2_subspace_basis`` and ``character``.
+
 **The basis** of ``(R_V)_h`` consists of the images of basis vectors of
 ``V_h``: the complement of the pivots of the reduced echelon form of
 ``C_2(V)_h`` in the coordinates of ``V_h``, with the basis vectors of ``V_h``
@@ -75,8 +87,10 @@ def _derivative_order(key):
 
 class _C2Keys:
     r"""
-    The basis keys of a :class:`C2Algebra`: pairs ``(h, k)``, ``k`` a basis key
-    of the weight space ``V_h`` whose image is a basis vector of ``(R_V)_h``.
+    The basis keys of a :class:`C2Algebra`: triples ``(h, G, k)``, ``k`` a
+    basis key of the weight space ``V_{h,G}`` (of conformal weight ``h`` and
+    horizontal grade ``G``, a coordinate tuple, or ``None`` if ``V`` has no
+    horizontal grading) whose image is a basis vector of ``(R_V)_{h,G}``.
     Not iterable (infinitely many in general).
 
     TESTS::
@@ -85,7 +99,7 @@ class _C2Keys:
         sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
         sage: from vertex_algebras.c2_algebra import _C2Keys
         sage: K = _C2Keys(R); K.cardinality(), K.an_element()
-        (+Infinity, (0, ()))
+        (+Infinity, (0, None, ()))
     """
     def __init__(self, R):
         r"""
@@ -109,14 +123,14 @@ class _C2Keys:
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
             sage: from vertex_algebras.c2_algebra import _C2Keys
             sage: K = _C2Keys(R)
-            sage: (4, ((0, 0), (0, 0))) in K, (4, ((0, 2),)) in K, 'x' in K
+            sage: (4, None, ((0, 0), (0, 0))) in K, (4, None, ((0, 2),)) in K, 'x' in K
             (True, False, False)
         """
-        if not (isinstance(m, tuple) and len(m) == 2):
+        if not (isinstance(m, tuple) and len(m) == 3):
             return False
         try:
-            return m[1] in self._R._data(m[0])['index']
-        except (TypeError, ValueError):
+            return m[2] in self._R._data(m[0], m[1])['index']
+        except (TypeError, ValueError, NotImplementedError):
             return False
 
     def an_element(self):
@@ -128,7 +142,7 @@ class _C2Keys:
             sage: import vertex_algebras as va
             sage: from vertex_algebras.c2_algebra import _C2Keys
             sage: _C2Keys(va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()).an_element()
-            (0, ())
+            (0, None, ())
         """
         return next(iter(self._R.one().support()))
 
@@ -146,17 +160,46 @@ class _C2Keys:
         return Infinity
 
 
+class C2AlgebraElement(CombinatorialFreeModule.Element):
+    r"""
+    An element of a :class:`C2Algebra`.
+
+    EXAMPLES::
+
+        sage: import vertex_algebras as va
+        sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L')
+        sage: x = V.c2_algebra()(V.gen('L')); x^2 - x
+        -[L] + [:L L:]
+    """
+
+    def horizontal_grade(self):
+        r"""
+        The horizontal grade of a homogeneous element (see
+        :meth:`C2Algebra.horizontal_grade`).
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: b, g = B.gens(); R = B.c2_algebra()
+            sage: (R(b)^2 * R(g)).horizontal_grade(), R(B.one()).horizontal_grade()
+            (1, 0)
+        """
+        return self.parent().horizontal_grade(self)
+
+
 class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
     r"""
     Zhu's ``C_2`` algebra ``R_V = V / C_2(V)`` of a vertex algebra ``V``
-    (``V.c2_algebra()``), computed weight by weight; see the module
-    documentation for the method and the basis.
+    (``V.c2_algebra()``), computed weight by weight (and grade by grade if
+    ``V`` has a horizontal grading); see the module documentation for the
+    method and the basis.
 
     INPUT:
 
-    - ``V`` -- a vertex algebra (not proto) with conformal weights, finitely
-      strongly generated, whose weight spaces are finite dimensional; the
-      base ring must be a field
+    - ``V`` -- a vertex algebra (not proto) with conformal weights, whose
+      weight spaces (of fixed horizontal grade, if ``V`` has a horizontal
+      grading) are finite dimensional; the base ring must be a field
 
     EXAMPLES:
 
@@ -205,6 +248,25 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         sage: G = R(N.gen('G')); G^2, G * R(N.gen('L'))
         (0, [:L G:])
 
+    A horizontal grading refines the weight spaces: the ``beta gamma``
+    system with ``gamma`` of weight ``0`` has infinite dimensional weight
+    spaces, but those of fixed charge are finite dimensional, and ``R_V =
+    C[beta, gamma]``::
+
+        sage: B = UniversalVertexAlgebra(QQ, ['b', 'g'], {('b', 'g'): [-1]},
+        ....:     degrees={'b': 1, 'g': 0}, horizontal_grading={'b': 1, 'g': -1})
+        sage: b, g = B.gens(); R = B.c2_algebra()
+        sage: R(b.no(g).no(g)), R(b).horizontal_grade()
+        ([:b g g:], 1)
+        sage: R.homogeneous_component_basis(2, horizontal_grade=-1)
+        [[:b b g g g:]]
+        sage: R.character(4, horizontal_grade=0)
+        1 + q + q^2 + q^3 + O(q^4)
+        sage: R.character(4)
+        Traceback (most recent call last):
+        ...
+        ValueError: the weight space of weight 0 of ... is infinite dimensional; give a horizontal grade
+
     Membership in ``C_2(V)`` is ``R(v) == 0``; ``R.lift(x)`` is the canonical
     representative::
 
@@ -212,6 +274,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         sage: R = V.c2_algebra()
         sage: R(L.derivative().no(L.derivative())).is_zero(), R.lift(R(L)^3)
         (True, :L L L:)
+        sage: B.c2_algebra()(b.derivative().no(g)).is_zero()
+        True
     """
     @staticmethod
     def __classcall__(cls, V):
@@ -235,6 +299,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
             sage: TestSuite(R).run()
             sage: TestSuite(va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra()).run()
+            sage: TestSuite(va.BosonicGhosts(QQ, beta_weight=1,
+            ....:                            horizontal_grading='charge').c2_algebra()).run()
             sage: va.Virasoro(QQ['t'], 1, conformal_vector='L').c2_algebra()
             Traceback (most recent call last):
             ...
@@ -247,22 +313,22 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         R = V.base_ring()
         if not R.is_field():
             raise ValueError('the base ring of {} must be a field'.format(V))
+        self._V = V
+        grading = getattr(V, '_grading', None)
+        self._group = None if grading is None else grading['group']
         try:
             gens = V.strong_generators()
         except AttributeError:      # not finitely strongly generated
             gens = None
         if gens is not None:
-            weights = [QQ(V.degree(s)) for s in gens]
-            if any(h < 0 for h in weights):
-                raise NotImplementedError('strong generators of negative '
-                                          'conformal weight')
-            gens = tuple(zip(gens, weights))
-        self._V = V
+            gens = tuple((c, QQ(V.degree(s)), G)
+                         for s in gens for G, c in self._grade_parts(s).items())
         self._gens = gens
-        self._lb, self._den = self._bounds()
+        self._bounds_cache = {}     # grade -> (lower bound, denominator)
+        self._lb, self._den = self._bounds(None)
         self._odd = (gens is None and V in Algebras(R).Super()) or any(
-            s.parity() for s, h in gens or () if hasattr(s, 'parity'))
-        self._weights = {}          # weight -> data (see _data)
+            s.parity() for s, h, G in gens or () if hasattr(s, 'parity'))
+        self._weights = {}          # (weight, grade) -> data (see _data)
         cat = Algebras(R).WithBasis()
         cat = cat.Super() if self._odd else cat.Commutative().Graded()
         CombinatorialFreeModule.__init__(self, R, _C2Keys(self), prefix='',
@@ -280,13 +346,13 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
 
     def _repr_term(self, m):
         r"""
-        The image ``[v]`` of the basis vector ``v`` of ``V_h``.
+        The image ``[v]`` of the basis vector ``v`` of ``V_{h,G}``.
 
         TESTS::
 
             sage: import vertex_algebras as va
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
-            sage: R._repr_term((4, ((0, 0), (0, 0)))), R._repr_term((0, ()))
+            sage: R._repr_term((4, None, ((0, 0), (0, 0)))), R._repr_term((0, None, ()))
             ('[:L L:]', '[1]')
         """
         return '[{}]'.format(self._element_of(m))
@@ -305,13 +371,148 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         return self._V
 
     # ------------------------------------------------------------------ #
+    #  Horizontal grades                                                  #
+    # ------------------------------------------------------------------ #
+
+    def horizontal_grading_group(self):
+        r"""
+        The grading group of the horizontal grading of ``V``, which grades
+        ``R_V`` (``C_2(V)`` is a graded subspace); a ``ValueError`` if ``V``
+        has none.
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: va.BosonicGhosts(QQ, beta_weight=1,
+            ....:     horizontal_grading='charge').c2_algebra().horizontal_grading_group()
+            Integer Ring
+            sage: va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra().horizontal_grading_group()
+            Traceback (most recent call last):
+            ...
+            ValueError: no horizontal grading chosen; use with_horizontal_grading()
+        """
+        return self._V.horizontal_grading_group()
+
+    def horizontal_grade(self, x):
+        r"""
+        The horizontal grade of a homogeneous element ``x`` of ``R_V`` (a
+        ``ValueError`` if it is not homogeneous).
+
+        INPUT:
+
+        - ``x`` -- an element of ``R_V`` (or anything it converts)
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: b, g = B.gens(); R = B.c2_algebra()
+            sage: R.horizontal_grade(R(b)^2 * R(g))
+            1
+            sage: R.horizontal_grade(R(b) + R(g))
+            Traceback (most recent call last):
+            ...
+            ValueError: [gamma] + [beta] is not homogeneous for the grading
+        """
+        self._V._require_grading()
+        x = self(x)
+        gs = {m[1] for m in x.support()}
+        if len(gs) != 1:
+            raise ValueError('{} is not homogeneous for the grading'.format(x))
+        return self._V._grade_out(gs.pop())
+
+    def _grade_in(self, g):
+        r"""
+        The coordinate tuple of the horizontal grade ``g`` (``None`` for
+        ``None``).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: B.c2_algebra()._grade_in(-2), B.c2_algebra()._grade_in(None)
+            ((-2,), None)
+        """
+        if g is None:
+            return None
+        return self._V._require_grading()['group'].coords(g)
+
+    def _grade_parts(self, x):
+        r"""
+        The homogeneous components of an element ``x`` of ``V`` for the
+        horizontal grading: a dict ``{grade coordinates: component}`` (one
+        entry with key ``None`` if ``V`` has no horizontal grading).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: b, g = B.gens()
+            sage: sorted(B.c2_algebra()._grade_parts(b + b.no(g) + 2*g).items())
+            [((-1,), 2*gamma), ((0,), :beta gamma:), ((1,), beta)]
+        """
+        if self._group is None:
+            return {None: x}
+        V = self._V
+        parts = {}
+        for k, c in x.monomial_coefficients().items():
+            parts.setdefault(V._grade_key(k), {})[k] = c
+        return {G: V._from_dict(p) for G, p in parts.items()}
+
+    def _grades(self, h):
+        r"""
+        The horizontal grades (coordinate tuples) of the weight space ``V_h``,
+        ``[None]`` if ``V`` has no horizontal grading; a ``ValueError`` if
+        ``V_h`` is infinite dimensional.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1/2, horizontal_grading='charge')
+            sage: B.c2_algebra()._grades(1)
+            [(-2,), (0,), (2,)]
+        """
+        if self._group is None:
+            return [None]
+        if h < self._all_bounds()[0]:
+            return []
+        W = self._finite(self._V.weight_space(h), h, None)
+        V = self._V
+        return sorted({V._grade_key(k) for x in W.basis() for k in x.support()})
+
+    # ------------------------------------------------------------------ #
     #  Weight spaces                                                      #
     # ------------------------------------------------------------------ #
 
-    def _weight_space(self, h):
+    def _finite(self, W, h, G):
         r"""
-        The weight space ``V_h`` (``None`` if it is zero), refusing infinite
-        dimensional ones.
+        ``W`` (the weight space of weight ``h`` and grade ``G``), or a
+        ``ValueError`` if it is infinite dimensional.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: R = B.c2_algebra(); R._finite(B.weight_space(1), 1, None)
+            Traceback (most recent call last):
+            ...
+            ValueError: the weight space of weight 1 of ... is infinite dimensional; give a horizontal grade
+        """
+        if W.is_finite_dimensional():
+            return W
+        if G is not None:
+            msg = 'of weight {} and grade {}'.format(h, self._V._grade_out(G))
+        else:
+            msg = 'of weight {}'.format(h)
+        hint = ('give a horizontal grade' if self._group is not None
+                else 'choose a horizontal grading (with_horizontal_grading)')
+        raise ValueError('the weight space {} of {} is infinite dimensional; '
+                         '{}'.format(msg, self._V, hint))
+
+    def _weight_space(self, h, G=None):
+        r"""
+        The weight space ``V_{h,G}`` (of grade ``G``, coordinates, if not
+        ``None``; ``None`` if it is zero), refusing infinite dimensional ones.
 
         TESTS::
 
@@ -319,25 +520,34 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
             sage: R._weight_space(4).dimension(), R._weight_space(1), R._weight_space(-1)
             (2, None, None)
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: B.c2_algebra()._weight_space(2, (0,)).dimension()
+            3
         """
-        if h < self._lb:
+        lb = self._bounds(G)[0]
+        if lb is Infinity or h < lb:
             return None
-        W = self._V.weight_space(h)
-        if not W.is_finite_dimensional():
-            raise ValueError('the weight space of weight {} of {} is infinite '
-                             'dimensional'.format(h, self._V))
+        V = self._V
+        if G is None:
+            W = V.weight_space(h)
+        else:
+            W = V.weight_space(h, horizontal_grade=V._grade_out(G))
+        W = self._finite(W, h, G)
         return W if W.dimension() else None
 
-    def _data(self, h):
+    def _data(self, h, G=None):
         r"""
-        The linear algebra of weight ``h``, cached: a dict with
+        The linear algebra of weight ``h`` (and grade ``G``), cached: a dict
+        with
 
-        - ``'keys'``, ``'elements'`` -- the basis of ``V_h`` (keys or basis
-          words, and elements), by decreasing derivative order
-        - ``'coords'`` -- a function: element of ``V_h`` -> coordinate list
-        - ``'echelon'`` -- the reduced echelon form of ``C_2(V)_h`` (a matrix
-          in these coordinates), ``'pivots'`` its pivot columns
-        - ``'index'`` -- basis key of ``(R_V)_h`` -> its column
+        - ``'keys'``, ``'elements'`` -- the basis of ``V_{h,G}`` (keys or
+          basis words, and elements), by decreasing derivative order
+        - ``'coords'`` -- a function: element of ``V_{h,G}`` -> coordinate
+          list
+        - ``'echelon'`` -- the reduced echelon form of ``C_2(V)_{h,G}`` (a
+          matrix in these coordinates), ``'pivots'`` its pivot columns
+        - ``'index'`` -- basis key of ``V_{h,G}`` -> its column, for the
+          keys of the basis vectors of ``(R_V)_{h,G}``
 
         TESTS::
 
@@ -349,15 +559,15 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             ((0, 1, 2), {((0, 0), (0, 0), (0, 0)): 3})
         """
         h = QQ(h)
-        d = self._weights.get(h)
+        d = self._weights.get((h, G))
         if d is not None:
             return d
         F = self.base_ring()
-        W = self._weight_space(h)
+        W = self._weight_space(h, G)
         if W is None:
             d = {'keys': [], 'elements': [], 'coords': None,
                  'echelon': matrix(F, 0, 0), 'pivots': (), 'index': {}}
-            self._weights[h] = d
+            self._weights[(h, G)] = d
             return d
         if hasattr(W, 'basis_words'):
             keys = list(W.basis_words())
@@ -378,7 +588,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             c = coords0(x)
             return [c[i] for i in order]
         rows = []
-        for x in self._c2_spanning_set(h):
+        for x in self._c2_spanning_set(h, G):
             if x:
                 rows.append(coords(x))
         M = matrix(F, rows, ncols=len(keys)).echelon_form()
@@ -387,12 +597,12 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         index = {keys[j]: j for j in range(len(keys)) if j not in pivots}
         d = {'keys': keys, 'elements': elements, 'coords': coords,
              'echelon': M, 'pivots': pivots, 'index': index}
-        self._weights[h] = d        # published last (Ctrl-C)
+        self._weights[(h, G)] = d   # published last (Ctrl-C)
         return d
 
-    def _data_elements(self, h):
+    def _data_elements(self, h, G=None):
         r"""
-        The basis elements of ``V_h`` (empty if it is zero).
+        The basis elements of ``V_{h,G}`` (empty if it is zero).
 
         TESTS::
 
@@ -401,36 +611,36 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R._data_elements(4), R._data_elements(1)
             ([:L L:, d^2L], [])
         """
-        W = self._weight_space(QQ(h))
+        W = self._weight_space(QQ(h), G)
         return [] if W is None else list(W.basis())
 
     def _element_of(self, m):
         r"""
-        The basis vector of ``V_h`` of the key ``m = (h, k)``.
+        The basis vector of ``V_{h,G}`` of the key ``m = (h, G, k)``.
 
         TESTS::
 
             sage: import vertex_algebras as va
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
-            sage: R._element_of((4, ((0, 0), (0, 0))))
+            sage: R._element_of((4, None, ((0, 0), (0, 0))))
             :L L:
         """
-        d = self._data(m[0])
-        return d['elements'][d['keys'].index(m[1])]
+        d = self._data(m[0], m[1])
+        return d['elements'][d['keys'].index(m[2])]
 
-    def _retract_homogeneous(self, h, x):
+    def _retract_homogeneous(self, h, G, x):
         r"""
-        The image of ``x`` in ``V_h`` as a dict ``{(h, k): c}``.
+        The image of ``x`` in ``V_{h,G}`` as a dict ``{(h, G, k): c}``.
 
         TESTS::
 
             sage: import vertex_algebras as va
             sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); L = V.gen('L')
             sage: R = V.c2_algebra()
-            sage: R._retract_homogeneous(4, L.no(L) + 3*L.derivative(2))
-            {(4, ((0, 0), (0, 0))): 1}
+            sage: R._retract_homogeneous(4, None, L.no(L) + 3*L.derivative(2))
+            {(4, None, ((0, 0), (0, 0))): 1}
         """
-        d = self._data(h)
+        d = self._data(h, G)
         if not d['keys']:
             return {}
         c = d['coords'](x)
@@ -439,28 +649,31 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             if c[p]:
                 a = c[p]
                 c = [cj - a * mj for cj, mj in zip(c, M.row(i))]
-        return {(h, k): c[j] for k, j in d['index'].items() if c[j]}
+        return {(h, G, k): c[j] for k, j in d['index'].items() if c[j]}
 
     def _homogeneous_parts(self, x):
         r"""
-        The homogeneous components of an element ``x`` of ``V``, by weight.
+        The homogeneous components of an element ``x`` of ``V``, by weight
+        and horizontal grade (``None`` if ``V`` has no horizontal grading).
 
         TESTS::
 
             sage: import vertex_algebras as va
             sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); L = V.gen('L')
             sage: sorted(V.c2_algebra()._homogeneous_parts(L + L.no(L) + V.one()).items())
-            [(0, 1), (2, L), (4, :L L:)]
+            [((0, None), 1), ((2, None), L), ((4, None), :L L:)]
         """
         V = self._V
         data = V._weight_data()
+        graded = self._group is not None
         parts = {}
         for k, c in x.monomial_coefficients().items():
             w = V._weight_key(k, data)
             if isinstance(w, tuple):
                 w = w[0]
-            parts.setdefault(QQ(w), {})[k] = c
-        return {w: V._from_dict(p) for w, p in parts.items()}
+            G = V._grade_key(k) if graded else None
+            parts.setdefault((QQ(w), G), {})[k] = c
+        return {hG: V._from_dict(p) for hG, p in parts.items()}
 
     # ------------------------------------------------------------------ #
     #  The quotient map                                                   #
@@ -485,8 +698,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         """
         v = self._V(v)
         out = {}
-        for h, x in self._homogeneous_parts(v).items():
-            out.update(self._retract_homogeneous(h, x))
+        for (h, G), x in self._homogeneous_parts(v).items():
+            out.update(self._retract_homogeneous(h, G, x))
         return self._from_dict(out)
 
     def _element_constructor_(self, x):
@@ -519,15 +732,19 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         x = self(x)
         return self._V.sum(c * self._element_of(m) for m, c in x)
 
-    def c2_subspace_basis(self, weight):
+    def c2_subspace_basis(self, weight, horizontal_grade=None):
         r"""
         A basis of the weight space of ``C_2(V)`` of conformal weight
-        ``weight``: the rows of its reduced echelon form in the basis of
-        ``V_weight``.
+        ``weight`` (and the given horizontal grade): the rows of its reduced
+        echelon form in the basis of ``V_weight`` (grade by grade if ``V``
+        has a horizontal grading).
 
         INPUT:
 
         - ``weight`` -- a conformal weight
+        - ``horizontal_grade`` -- (default: ``None``) an element of the
+          horizontal grading group of ``V``; ``None`` for all grades (the
+          weight space of ``V`` must then be finite dimensional)
 
         EXAMPLES::
 
@@ -535,11 +752,22 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L')
             sage: V.c2_algebra().c2_subspace_basis(6)
             [d^4L, :dL dL:, :d^2L L:]
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: B.c2_algebra().c2_subspace_basis(2, horizontal_grade=0)
+            [:dbeta gamma:, :dgamma beta:]
         """
-        d = self._data(weight)
-        E = d['elements']
-        return [self._V.sum(c * E[j] for j, c in enumerate(r) if c)
-                for r in d['echelon'].rows()]
+        weight = QQ(weight)
+        if horizontal_grade is None:
+            grades = self._grades(weight)
+        else:
+            grades = [self._grade_in(horizontal_grade)]
+        out = []
+        for G in grades:
+            d = self._data(weight, G)
+            E = d['elements']
+            out.extend(self._V.sum(c * E[j] for j, c in enumerate(r) if c)
+                       for r in d['echelon'].rows())
+        return out
 
     # ------------------------------------------------------------------ #
     #  Graded structure                                                   #
@@ -553,18 +781,22 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
 
             sage: import vertex_algebras as va
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
-            sage: R.degree_on_basis((4, ((0, 0), (0, 0))))
+            sage: R.degree_on_basis((4, None, ((0, 0), (0, 0))))
             4
         """
         return m[0]
 
-    def homogeneous_component_basis(self, d):
+    def homogeneous_component_basis(self, d, horizontal_grade=None):
         r"""
-        The basis of the weight space ``(R_V)_d``.
+        The basis of the weight space ``(R_V)_d`` (of the given horizontal
+        grade).
 
         INPUT:
 
         - ``d`` -- a conformal weight
+        - ``horizontal_grade`` -- (default: ``None``) an element of the
+          horizontal grading group of ``V``; ``None`` for all grades (the
+          weight space of ``V`` must then be finite dimensional)
 
         EXAMPLES::
 
@@ -572,19 +804,35 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
             sage: R.homogeneous_component_basis(4), R.homogeneous_component_basis(5)
             ([[:L L:]], [])
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1/2, horizontal_grading='charge')
+            sage: R = B.c2_algebra(); R.homogeneous_component_basis(1)
+            [[:gamma gamma:], [:beta gamma:], [:beta beta:]]
+            sage: R.homogeneous_component_basis(1, horizontal_grade=2)
+            [[:beta beta:]]
         """
         d = QQ(d)
-        data = self._data(d)
-        return [self.monomial((d, k)) for k in data['keys'] if k in data['index']]
+        if horizontal_grade is None:
+            grades = self._grades(d)
+        else:
+            grades = [self._grade_in(horizontal_grade)]
+        out = []
+        for G in grades:
+            data = self._data(d, G)
+            out.extend(self.monomial((d, G, k)) for k in data['keys']
+                       if k in data['index'])
+        return out
 
-    def character(self, prec):
+    def character(self, prec, horizontal_grade=None):
         r"""
         The character ``Σ_h dim (R_V)_h q^h`` over the conformal weights ``h
-        < prec``.
+        < prec`` (of the given horizontal grade).
 
         INPUT:
 
         - ``prec`` -- the precision: weights ``h < prec`` are counted
+        - ``horizontal_grade`` -- (default: ``None``) an element of the
+          horizontal grading group of ``V``; ``None`` for all grades (the
+          weight spaces of ``V`` must then be finite dimensional)
 
         OUTPUT:
 
@@ -596,16 +844,30 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: import vertex_algebras as va
             sage: va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra().character(7)
             1 + q^2 + q^4 + q^6 + O(q^7)
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1/2, horizontal_grading='charge')
+            sage: R = B.c2_algebra(); R.character(3)
+            1 + 2*q^(1/2) + 3*q + 4*q^(3/2) + 5*q^2 + 6*q^(5/2) + O(q^3)
+            sage: R.character(3, horizontal_grade=1)
+            q^(1/2) + q^(3/2) + q^(5/2) + O(q^3)
         """
         from sage.rings.puiseux_series_ring import PuiseuxSeriesRing
         from sage.rings.integer_ring import ZZ
         P = PuiseuxSeriesRing(ZZ, 'q')
         q = P.gen()
-        den = self._weight_denominator()
         f = P.zero()
-        h = self._lb
+        if horizontal_grade is None:
+            lb, den = self._all_bounds()
+        else:
+            G = self._grade_in(horizontal_grade)
+            lb, den = self._bounds(G)
+            if lb is Infinity:
+                return f.add_bigoh(prec)
+        h = lb
         while h < prec:
-            n = len(self._data(h)['index'])
+            if horizontal_grade is None:
+                n = sum(len(self._data(h, G)['index']) for G in self._grades(h))
+            else:
+                n = len(self._data(h, G)['index'])
             if n:
                 f += n * q ** h
             h += QQ((1, den))
@@ -622,44 +884,116 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra()._weight_denominator()
             2
         """
-        return self._den
+        return self._all_bounds()[1]
 
-    def _bounds(self):
+    def _all_bounds(self):
         r"""
-        ``(lower bound, denominator)`` of the weights of ``V``: from ``V``
-        where it knows them, else ``0`` and the lcm of the denominators of the
-        strong generators' weights.
+        ``(lower bound, denominator)`` of all weights of ``V``; a
+        ``NotImplementedError`` if no lower bound is known.
 
         TESTS::
 
             sage: import vertex_algebras as va
-            sage: va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra()._bounds()
+            sage: va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()._all_bounds()
+            (0, 1)
+        """
+        if self._lb is None:
+            return self._no_bound(None)
+        return self._lb, self._den
+
+    def _bounds(self, G):
+        r"""
+        ``(lower bound, denominator)`` of the weights of the elements of ``V``
+        of horizontal grade ``G`` (coordinates; ``None``: all), cached: from
+        ``V`` where it certifies them, else ``0`` (strong generators of
+        nonnegative weight) and the lcm of the denominators of the strong
+        generators' weights, the lower bound rounded up into ``(1/D) ZZ``
+        (``D`` the denominator).  The lower bound is ``+Infinity`` if ``V`` has
+        no elements of grade ``G``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra()._bounds(None)
             (0, 2)
             sage: L = va.Lattice(QQ, matrix([[1]])); J = L.J(0)
-            sage: L.with_conformal_vector(J.no(J)/2).c2_algebra()._bounds()
+            sage: L.with_conformal_vector(J.no(J)/2).c2_algebra()._bounds(None)
             (0, 2)
+
+        The ``beta gamma`` system with weights ``2`` and ``-1``: no lower
+        bound in all, but one in each grade::
+
+            sage: B = va.BosonicGhosts(QQ, beta_weight=2, horizontal_grading='charge')
+            sage: R = B.c2_algebra(); R._bounds((0,)), R._bounds((3,))
+            ((0, 1), (5, 1))
+            sage: R.character(4, horizontal_grade=0)
+            1 + q + q^2 + q^3 + O(q^4)
+
+        ``V`` bounds the weights of ``beta gamma`` with ``gamma`` of weight
+        ``0`` in grade ``-1`` by ``-1/2``; the weights are integers::
+
+            sage: B1 = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: B1._weight_bounds((-1,), B1._weight_data()), B1.c2_algebra()._bounds((-1,))
+            ((-1/2, 1), (0, 1))
+            sage: B1.c2_algebra().character(3, horizontal_grade=-1)
+            1 + q + q^2 + O(q^3)
+            sage: R.character(1)
+            Traceback (most recent call last):
+            ...
+            NotImplementedError: no lower bound known for the weights of ...
         """
+        b = self._bounds_cache.get(G)
+        if b is not None:
+            return b
         from sage.arith.functions import lcm
         V = self._V
         try:
-            lb, den = V._weight_bounds(None, V._weight_data())
+            lb, den = V._weight_bounds(G, V._weight_data())
         except (NotImplementedError, TypeError, AttributeError):
             lb, den = None, None
-        if lb is None or lb is Infinity:
-            if self._gens is None:
-                raise NotImplementedError('the weights of {} are not known: no C_2 '
-                                          'algebra'.format(V))
+        if lb is None:
+            if self._gens is None or any(h < 0 for s, h, g in self._gens):
+                return self._no_bound(G)
             lb = 0
         if den is None:
-            den = lcm([h.denominator() for s, h in self._gens] + [1])
-        return QQ(lb), den
+            if self._gens is None:
+                return self._no_bound(G)
+            den = lcm([h.denominator() for s, h, g in self._gens] + [1])
+        if lb is not Infinity:      # the least weight in (1/den) ZZ above lb
+            lb = QQ(lb)
+            lb = (lb * den).ceil() / den
+        b = (lb, den)
+        self._bounds_cache[G] = b
+        return b
 
-    def _c2_spanning_set(self, h):
+    def _no_bound(self, G):
         r"""
-        Elements spanning ``C_2(V)_h``: the ``s_(-n) v`` (``s`` a strong
-        generator, ``n >= 2``, ``v`` a basis vector of ``V``) if ``V`` is
-        finitely strongly generated, else all ``a_(-2) b`` (``a``, ``b``
-        basis vectors).
+        ``(None, None)`` at construction (``G`` is ``None``), else a
+        ``NotImplementedError``: no lower bound of the weights of grade ``G``
+        is known.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: B = va.BosonicGhosts(QQ, beta_weight=2, horizontal_grading='charge')
+            sage: R = B.c2_algebra(); R._lb, R._no_bound((0,))
+            Traceback (most recent call last):
+            ...
+            NotImplementedError: no lower bound known for the weights of grade 0 of ...
+        """
+        if G is None and not hasattr(self, '_lb'):
+            return None, None
+        what = '' if G is None else 'grade {} of '.format(self._V._grade_out(G))
+        raise NotImplementedError('no lower bound known for the weights of {}{}'
+                                  .format(what, self._V))
+
+    def _c2_spanning_set(self, h, G=None):
+        r"""
+        Elements spanning ``C_2(V)_{h,G}``: the ``s_(-n) v`` (``s`` a strong
+        generator, homogeneous of grade ``g``, ``n >= 2``, ``v`` a basis
+        vector of ``V`` of grade ``G - g``) if ``V`` is finitely strongly
+        generated, else the components of grade ``G`` of all ``a_(-2) b``
+        (``a``, ``b`` basis vectors).
 
         TESTS::
 
@@ -671,22 +1005,39 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R = L.with_conformal_vector(J.no(J)/4).c2_algebra()
             sage: len(list(R._c2_spanning_set(2)))
             6
+            sage: Rg = L.with_conformal_vector(J.no(J)/4).with_horizontal_grading('lattice').c2_algebra()
+            sage: [len(Rg.c2_subspace_basis(2, q)) for q in (-2, -1, 0, 1, 2)]
+            [0, 1, 1, 1, 0]
+            sage: len(R.c2_subspace_basis(2)), Rg.character(5)
+            (3, 1 + 3*q + q^2 + O(q^5))
         """
+        A = self._group
         if self._gens is not None:
-            for s, hs in self._gens:
+            for s, hs, gs in self._gens:
+                if G is None:
+                    G1 = None
+                else:
+                    G1 = A.add(G, A.reduce(tuple(-x for x in gs)))
+                lb1 = self._bounds(G1)[0]
+                if lb1 is Infinity:
+                    continue
                 n = 2
-                while h - hs - n + 1 >= self._lb:
-                    for v in self._data_elements(h - hs - n + 1):
+                while h - hs - n + 1 >= lb1:
+                    for v in self._data_elements(h - hs - n + 1, G1):
                         yield s.nproduct(v, -n)
                     n += 1
             return
-        step = QQ((1, self._den))
-        h1 = self._lb
-        while h - h1 - 1 >= self._lb:
+        lb, den = self._all_bounds()
+        step = QQ((1, den))
+        h1 = lb
+        while h - h1 - 1 >= lb:
             for a in self._data_elements(h1):
                 for b in self._data_elements(h - h1 - 1):
-                    yield a.nproduct(b, -2)
+                    x = a.nproduct(b, -2)
+                    yield x if G is None else self._grade_parts(x).get(G, 0)
             h1 += step
+
+    Element = C2AlgebraElement
 
     # ------------------------------------------------------------------ #
     #  Product and Poisson bracket                                        #
