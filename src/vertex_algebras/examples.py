@@ -26,7 +26,7 @@ EXAMPLES::
     sage: names = sorted(os.listdir(folder))
     sage: names[:2], names[-4:]
     (['01_getting_started.ipynb', '02_lie_superalgebras.ipynb'],
-     ['16_virasoro_c0_fusion.ipynb', 'LICENSE', 'README.md', 'tests'])
+     ['17_c2_algebras.ipynb', 'LICENSE', 'README.md', 'tests'])
 
 AUTHORS:
 
@@ -91,7 +91,7 @@ def copy_examples(folder):
         sage: folder = os.path.join(tempfile.mkdtemp(), 'notebooks')
         sage: _ = copy_examples(folder)
         sage: len([f for f in os.listdir(folder) if f.endswith('.ipynb')])
-        16
+        17
         sage: sorted(os.listdir(os.path.join(folder, 'tests')))[:3]
         ['axioms.py', 'crosscheck_lattice_engine.sage', 'crosscheck_module_engine.sage']
 
@@ -128,7 +128,7 @@ def _main(argv):
         sage: from vertex_algebras.examples import _main
         sage: folder = os.path.join(tempfile.mkdtemp(), 'nb')
         sage: _main([folder])
-        Copied 16 example notebooks and the test suite to .../nb
+        Copied 17 example notebooks and the test suite to .../nb
         Start Jupyter there with:
             cd .../nb
             sage -n jupyter
