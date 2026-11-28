@@ -92,6 +92,32 @@ from sage.rings.rational_field import QQ
 from .vertex_algebra import _ArtFromRepr
 
 
+def _negative(j):
+    r"""
+    ``-j``: the key order of the C_2 spans (pivot = smallest column).
+
+    TESTS::
+
+        sage: from vertex_algebras.c2_algebra import _negative
+        sage: _negative(3)
+        -3
+    """
+    return -j
+
+
+def _identity(j):
+    r"""
+    ``j``: a key order on integer columns.
+
+    TESTS::
+
+        sage: from vertex_algebras.c2_algebra import _identity
+        sage: _identity(3)
+        3
+    """
+    return j
+
+
 def _derivative_order(key):
     r"""
     The total derivative order of a normally ordered monomial key (a tuple of
@@ -470,6 +496,24 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: agree(va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge'),
             ....:       range(3), range(-2, 3))
             True
+
+        Results do not depend on the threads of the engines (the products of
+        ``C_2(V)`` go to them in batches) nor on the backend (doctests with
+        ``VERTEX_ALGEBRAS_NO_ENGINE=1``); a cold copy (other names) with two
+        threads::
+
+            sage: from vertex_algebras.vertex_algebra import VertexAlgebraParallelism
+            sage: def data(names):
+            ....:     A = va.Affine(QQ, ['A', 1], 1, names=names); E = A.gen(0)
+            ....:     R = A.quotient([E.no(E)]).c2_algebra()
+            ....:     return (R.character(7), [R._data(h, G)['span'].rows() for h in range(5)
+            ....:                              for G in R._grades(h)],
+            ....:             [str(f) for f in R.ideal_up_to(4).gens()])
+            sage: d1 = data(['E', 'H', 'F'])
+            sage: VertexAlgebraParallelism().set(2); d2 = data(['e', 'h', 'f'])
+            sage: VertexAlgebraParallelism().reset()
+            sage: d1[:2] == d2[:2], d1[2], d2[2]
+            (True, ['F^2', 'H*F', 'H^2 - 2*E*F', 'E*H', 'E^2'], ['f^2', 'h*f', 'h^2 - 2*e*f', 'e*h', 'e^2'])
             sage: TestSuite(va.BosonicGhosts(QQ, beta_weight=1,
             ....:                            horizontal_grading='charge').c2_algebra()).run()
             sage: va.Virasoro(QQ['t'], 1, conformal_vector='L').c2_algebra()
@@ -651,9 +695,9 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             return [None]
         if h < self._all_bounds()[0]:
             return []
-        W = self._finite(self._V.weight_space(h), h, None)
         V = self._V
-        return sorted({V._grade_key(k) for x in W.basis() for k in x.support()})
+        return sorted({V._grade_key(k) for x in self._data_elements(h, None)
+                       for k in x.support()})
 
     # ------------------------------------------------------------------ #
     #  Weight spaces                                                      #
@@ -687,7 +731,10 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
     def _weight_space(self, h, G=None):
         r"""
         The weight space ``V_{h,G}`` (of grade ``G``, coordinates, if not
-        ``None``; ``None`` if it is zero), refusing infinite dimensional ones.
+        ``None``; ``None`` if it is zero, ``True`` if its keys were split off
+        :meth:`_split_by_grade`), refusing infinite dimensional ones; its
+        basis and keys in ``self._wspaces``; cached (``V.weight_space`` enumerates its keys anew on every
+        call, which dominated the running time of graded algebras).
 
         TESTS::
 
@@ -696,21 +743,78 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R._weight_space(4).dimension(), R._weight_space(1), R._weight_space(-1)
             (2, None, None)
             sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
-            sage: B.c2_algebra()._weight_space(2, (0,)).dimension()
-            3
+            sage: R = B.c2_algebra(); R._weight_space(2, (0,)).dimension(), len(R._data_elements(2, (0,)))
+            (3, 3)
         """
         if self._vacuum is not None:
             return None
         lb = self._bounds(G)[0]
         if lb is Infinity or h < lb:
             return None
+        h = QQ(h)
+        cache = self.__dict__.setdefault('_wspaces', {})
+        if (h, G) in cache:
+            return cache[(h, G)][0]
         V = self._V
+        if G is not None:
+            split = self._split_by_grade(h)
+            if split is not None:   # one enumeration of V_h for all grades
+                keys = split.get(G, [])
+                one = self.base_ring().one()
+                cache[(h, G)] = (True if keys else None,
+                                 [V._from_dict({k: one}) for k in keys], keys)
+                return cache[(h, G)][0]
         if G is None:
             W = V.weight_space(h)
         else:
             W = V.weight_space(h, horizontal_grade=V._grade_out(G))
         W = self._finite(W, h, G)
-        return W if W.dimension() else None
+        if hasattr(W, 'basis_words'):
+            keys = list(W.basis_words())
+            elements = list(W.basis()) if keys else []
+        else:                       # enumerate the keys once
+            keys = list(W.basis_keys())
+            one = self.base_ring().one()
+            elements = [V._from_dict({k: one}) for k in keys]
+        if not keys:
+            W = None
+        cache[(h, G)] = (W, elements, keys)
+        return W
+
+    def _split_by_grade(self, h):
+        r"""
+        The basis keys of the weight space ``V_h`` by horizontal grade, a dict
+        ``{grade: keys}`` (cached), if ``V_h`` is finite dimensional and
+        spanned by basis keys; else ``None`` (then each grade is enumerated
+        by itself).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: R = va.Affine(QQ, ['A', 1], 1).c2_algebra(algorithm='linear_algebra')
+            sage: sorted((G, len(k)) for G, k in R._split_by_grade(2).items())
+            [((-2,), 1), ((-1,), 2), ((0,), 3), ((1,), 2), ((2,), 1)]
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: B.c2_algebra(algorithm='linear_algebra')._split_by_grade(1) is None
+            True
+        """
+        cache = self.__dict__.setdefault('_splits', {})
+        h = QQ(h)
+        if h in cache:
+            return cache[h]
+        V = self._V
+        out = None
+        try:
+            W = V.weight_space(h)
+            finite = not hasattr(W, 'basis_words') and W.is_finite_dimensional()
+        except (ValueError, NotImplementedError):
+            finite = False          # e.g. undecided emptiness (no certificate)
+        if finite:
+            out = {}
+            for k in W.basis_keys():
+                out.setdefault(V._grade_key(k), []).append(k)
+        cache[h] = out
+        return out
 
     def _data(self, h, G=None):
         r"""
@@ -719,12 +823,14 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
 
         - ``'keys'``, ``'elements'`` -- the basis of ``V_{h,G}`` (keys or
           basis words, and elements), by decreasing derivative order
-        - ``'coords'`` -- a function: element of ``V_{h,G}`` -> coordinate
-          list
-        - ``'echelon'`` -- the reduced echelon form of ``C_2(V)_{h,G}`` (a
-          matrix in these coordinates), ``'pivots'`` its pivot columns
+        - ``'coords'`` -- a function: element or raw dict of ``V`` -> the
+          dict ``{column: coefficient}`` of its component in ``V_{h,G}``
+        - ``'span'`` -- ``C_2(V)_{h,G}`` in these coordinates, a
+          :class:`~vertex_algebras._keyed_spans.KeyedSpan` (C++ elimination
+          where the library has it) whose pivot is the smallest column
+          (highest derivative order); its rows are the reduced echelon form
         - ``'index'`` -- basis key of ``V_{h,G}`` -> its column, for the
-          keys of the basis vectors of ``(R_V)_{h,G}``
+          keys of the basis vectors of ``(R_V)_{h,G}`` (the non-pivots)
 
         TESTS::
 
@@ -732,8 +838,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L')
             sage: d = V.c2_algebra(algorithm='linear_algebra')._data(6); d['keys']
             [((0, 4),), ((0, 1), (0, 1)), ((0, 2), (0, 0)), ((0, 0), (0, 0), (0, 0))]
-            sage: d['pivots'], d['index']
-            ((0, 1, 2), {((0, 0), (0, 0), (0, 0)): 3})
+            sage: d['span'].pivots(), d['index']
+            ([0, 1, 2], {((0, 0), (0, 0), (0, 0)): 3})
 
         With ``algorithm='free'`` only ``'keys'`` (the derivative-free
         monomials) and ``'index'``::
@@ -751,40 +857,40 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             d = {'keys': keys, 'index': {k: j for j, k in enumerate(keys)}}
             self._weights[(h, G)] = d
             return d
+        from ._keyed_spans import KeyedSpan
+        V = self._V
         W = self._weight_space(h, G)
         if W is None:
-            d = {'keys': [], 'elements': [], 'coords': None,
-                 'echelon': matrix(F, 0, 0), 'pivots': (), 'index': {}}
+            d = {'keys': [], 'elements': [], 'coords': None, 'span': None,
+                 'index': {}}
             self._weights[(h, G)] = d
             return d
-        if hasattr(W, 'basis_words'):
-            keys = list(W.basis_words())
-            coords0 = W.coordinates
-        else:
-            keys = list(W.basis_keys())
-
-            def coords0(x):
-                mc = x.monomial_coefficients()
-                return [mc.get(k, F.zero()) for k in keys0]
-        keys0 = list(keys)
-        elements0 = list(W.basis())
-        order = sorted(range(len(keys)), key=lambda i: -_derivative_order(keys[i]))
+        words = hasattr(W, 'basis_words')
+        keys0 = self._wspaces[(h, G)][2]
+        order = sorted(range(len(keys0)), key=lambda i: -_derivative_order(keys0[i]))
         keys = [keys0[i] for i in order]
+        elements0 = self._data_elements(h, G)
         elements = [elements0[i] for i in order]
+        if words:
+            col = {i: j for j, i in enumerate(order)}
 
-        def coords(x):
-            c = coords0(x)
-            return [c[i] for i in order]
-        rows = []
-        for x in self._c2_spanning_set(h, G):
-            if x:
-                rows.append(coords(x))
-        M = matrix(F, rows, ncols=len(keys)).echelon_form()
-        M = M.matrix_from_rows(range(M.rank()))
-        pivots = M.pivots()
+            def coords(x):
+                if isinstance(x, dict):
+                    x = V._from_dict(x)
+                return {col[i]: c for i, c in enumerate(W.coordinates(x)) if c}
+        else:
+            pos = {k: j for j, k in enumerate(keys)}
+
+            def coords(x):
+                mc = x if isinstance(x, dict) else x.monomial_coefficients()
+                return {pos[k]: c for k, c in mc.items() if c and k in pos}
+        span = KeyedSpan(F, key_order=_negative)
+        span.insert_many([c for c in map(coords, self._c2_spanning_set(h, G)) if c],
+                         greedy=False)
+        pivots = set(span.pivots())
         index = {keys[j]: j for j in range(len(keys)) if j not in pivots}
         d = {'keys': keys, 'elements': elements, 'coords': coords,
-             'echelon': M, 'pivots': pivots, 'index': index}
+             'span': span, 'index': index}
         self._weights[(h, G)] = d   # published last (Ctrl-C)
         return d
 
@@ -800,7 +906,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             ([:L L:, d^2L], [])
         """
         W = self._weight_space(QQ(h), G)
-        return [] if W is None else list(W.basis())
+        return [] if W is None else self._wspaces[(QQ(h), G)][1]
 
     def _free_keys(self, h, G):
         r"""
@@ -831,7 +937,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             W = self._weight_space(h, G)
             if W is None:
                 return []
-            return sorted(k for k in W.basis_keys() if not _derivative_order(k))
+            return sorted(k for k in self._wspaces[(QQ(h), G)][2] if not _derivative_order(k))
         out = []
 
         def rec(i, rest, letters):
@@ -883,13 +989,9 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         d = self._data(h, G)
         if not d['keys']:
             return {}
-        c = d['coords'](x)
-        M = d['echelon']
-        for i, p in enumerate(d['pivots']):
-            if c[p]:
-                a = c[p]
-                c = [cj - a * mj for cj, mj in zip(c, M.row(i))]
-        return {(h, G, k): c[j] for k, j in d['index'].items() if c[j]}
+        keys = d['keys']
+        return {(h, G, keys[j]): c for j, c in d['span'].reduce(d['coords'](x)).items()
+                if c}
 
     def _homogeneous_parts(self, x):
         r"""
@@ -1007,13 +1109,16 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
                 W = self._weight_space(weight, G)
                 if W is not None:
                     out.extend(self._V._from_dict({k: self.base_ring().one()})
-                               for k in sorted(W.basis_keys(), key=lambda k: -_derivative_order(k))
+                               for k in sorted(self._wspaces[(weight, G)][2],
+                                               key=lambda k: -_derivative_order(k))
                                if _derivative_order(k))
                 continue
             d = self._data(weight, G)
+            if d['span'] is None:
+                continue
             E = d['elements']
-            out.extend(self._V.sum(c * E[j] for j, c in enumerate(r) if c)
-                       for r in d['echelon'].rows())
+            out.extend(self._V.sum(c * E[j] for j, c in sorted(r.items()))
+                       for r in d['span'].rows())
         return out
 
     # ------------------------------------------------------------------ #
@@ -1238,21 +1343,24 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
 
     def _c2_spanning_set(self, h, G=None):
         r"""
-        Elements spanning ``C_2(V)_{h,G}``: the ``s_(-n) v`` (``s`` a strong
+        Raw dicts spanning ``C_2(V)_{h,G}``: the ``s_(-n) v`` (``s`` a strong
         generator, homogeneous of grade ``g``, ``n >= 2``, ``v`` a basis
         vector of ``V`` of grade ``G - g``) if ``V`` is finitely strongly
         generated, else the components of grade ``G`` of all ``a_(-2) b``
-        (``a``, ``b`` basis vectors).
+        (``a``, ``b`` basis vectors).  All products of one call in one batch
+        (``V._nprod_raw_many``: one call of the C++ engine, threaded by
+        :class:`~vertex_algebras.vertex_algebra.VertexAlgebraParallelism`).
 
         TESTS::
 
             sage: import vertex_algebras as va
-            sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
-            sage: list(R._c2_spanning_set(5))
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L')
+            sage: R = V.c2_algebra(algorithm='linear_algebra')
+            sage: [V._from_dict(d) for d in R._c2_spanning_set(5)]
             [:dL L:, 1/6*d^3L]
             sage: L = va.Lattice(QQ, matrix([[2]])); J = L.J(0)
             sage: R = L.with_conformal_vector(J.no(J)/4).c2_algebra()
-            sage: len(list(R._c2_spanning_set(2)))
+            sage: len(R._c2_spanning_set(2))
             6
             sage: Rg = L.with_conformal_vector(J.no(J)/4).with_horizontal_grading('lattice').c2_algebra()
             sage: [len(Rg.c2_subspace_basis(2, q)) for q in (-2, -1, 0, 1, 2)]
@@ -1261,8 +1369,17 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             (3, 1 + 3*q + q^2 + O(q^5))
         """
         A = self._group
+        V = self._V
+        els, idx, tasks = [], {}, []
+
+        def el(key, x):
+            j = idx.get(key)
+            if j is None:
+                j = idx[key] = len(els)
+                els.append(dict(x.monomial_coefficients()))
+            return j
         if self._gens is not None:
-            for s, hs, gs in self._gens:
+            for t, (s, hs, gs) in enumerate(self._gens):
                 if G is None:
                     G1 = None
                 else:
@@ -1272,19 +1389,24 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
                     continue
                 n = 2
                 while h - hs - n + 1 >= lb1:
-                    for v in self._data_elements(h - hs - n + 1, G1):
-                        yield s.nproduct(v, -n)
+                    h1 = h - hs - n + 1
+                    for i, v in enumerate(self._data_elements(h1, G1)):
+                        tasks.append((el(('s', t), s), -n, el(('v', h1, G1, i), v)))
                     n += 1
-            return
+            return V._nprod_raw_many(els, tasks) if tasks else []
         lb, den = self._all_bounds()
         step = QQ((1, den))
         h1 = lb
         while h - h1 - 1 >= lb:
-            for a in self._data_elements(h1):
-                for b in self._data_elements(h - h1 - 1):
-                    x = a.nproduct(b, -2)
-                    yield x if G is None else self._grade_parts(x).get(G, 0)
+            B = self._data_elements(h - h1 - 1)
+            for i, a in enumerate(self._data_elements(h1)):
+                for j, b in enumerate(B):
+                    tasks.append((el(('v', h1, i), a), -2, el(('v', h - h1 - 1, j), b)))
             h1 += step
+        out = V._nprod_raw_many(els, tasks) if tasks else []
+        if G is not None:
+            out = [{k: c for k, c in d.items() if V._grade_key(k) == G} for d in out]
+        return out
 
     # ------------------------------------------------------------------ #
     #  Presentation, associated variety, C_2-cofiniteness                 #
@@ -1386,7 +1508,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             True
         """
         e = tuple(e)
-        memo = self.__dict__.setdefault('_cover_images', {})
+        memo = self.__dict__.setdefault('_cover_image_memo', {})
         x = memo.get(e)
         if x is None:
             i = next((i for i, a in enumerate(e) if a), None)
@@ -1398,6 +1520,49 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
                 x = self(self._cover_generators()[i][0]) * self._cover_image(f)
             memo[e] = x
         return x
+
+    def _cover_images(self, h):
+        r"""
+        The images in ``R_V`` of the monomials :meth:`_cover_monomials` of
+        weight ``h`` (cached), the products ``s_(-1) v`` of one weight in
+        one batch (``V._nprod_raw_many``).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.W3(QQ, 2); R = V.c2_algebra(algorithm='linear_algebra')
+            sage: R._cover_images(6) == [R(V.gen('W'))^2, R(V.gen('L'))^3]
+            True
+        """
+        V = self._V
+        memo = self.__dict__.setdefault('_cover_image_memo', {})
+        mons = self._cover_monomials(h)
+        todo = [e for e in mons if e not in memo]
+        if todo and not self._free:
+            gens = self._cover_generators()
+            els, idx, tasks, out = [], {}, [], []
+
+            def el(key, x):
+                j = idx.get(key)
+                if j is None:
+                    j = idx[key] = len(els)
+                    els.append(dict(x.monomial_coefficients()))
+                return j
+            for e in todo:
+                i = next((i for i, a in enumerate(e) if a), None)
+                if i is None:
+                    memo[e] = self.one()
+                    continue
+                f = list(e)
+                f[i] -= 1
+                f = tuple(f)
+                y = self.lift(self._cover_image(f))
+                tasks.append((el(('g', i), gens[i][0]), -1, el(('m', f), y)))
+                out.append(e)
+            if tasks:
+                for e, d in zip(out, V._nprod_raw_many(els, tasks)):
+                    memo[e] = self.retract(V._from_dict(d))
+        return [self._cover_image(e) for e in mons]
 
     def _cover_monomials(self, h):
         r"""
@@ -1453,39 +1618,41 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         while h1 < h:               # the relations of lower weight first
             self._relations(h1)
             h1 += step
+        from ._keyed_spans import KeyedSpan
         P = self.cover_ring()
         F = self.base_ring()
         mons = self._cover_monomials(h)
         col = {e: j for j, e in enumerate(mons)}
-        images = [self._cover_image(e) for e in mons]
-        keys = sorted({m for x in images for m in x.support()}, key=str)
-        kidx = {m: j for j, m in enumerate(keys)}
-        A = matrix(F, len(mons), len(keys))
-        for i, x in enumerate(images):
-            for m, c in x:
-                A[i, kidx[m]] = c
-        K = A.left_kernel().basis_matrix()
-        # the multiples of the relations of lower weight
-        hs = self._cover_weights()
-        rows = []
+        # the kernel of P_h -> (R_V)_h: the dependent images, by their
+        # coordinates in the independent ones
+        images = [dict(x.monomial_coefficients()) for x in self._cover_images(h)]
+        keys = sorted({m for x in images for m in x}, key=str)
+        kpos = {m: j for j, m in enumerate(keys)}
+        images = [{kpos[m]: c for m, c in x.items()} for x in images]
+        S = KeyedSpan(F, key_order=_identity)
+        kernel = []
+        for j, ok in enumerate(S.insert_many(images, list(range(len(mons))))):
+            if not ok:
+                v = {j: F.one()}
+                for l, a in S.coordinates(images[j]).items():
+                    v[l] = v.get(l, F.zero()) - a
+                kernel.append({l: a for l, a in v.items() if a})
+        # modulo the multiples of the relations of lower weight
+        L = KeyedSpan(F, key_order=_identity)
+        multiples = []
         for h1 in sorted(cache):
             if h1 >= h:
                 continue
             for f in cache[h1]:
                 for e in self._cover_monomials(h - h1):
                     g = P.monomial(*e) * f
-                    v = [F.zero()] * len(mons)
-                    for ex, c in g.dict().items():
-                        v[col[tuple(ex)]] = c
-                    rows.append(v)
-        L = matrix(F, rows, ncols=len(mons))
-        r = L.rank()
+                    multiples.append({col[tuple(ex)]: c for ex, c in g.dict().items()})
+        L.insert_many(multiples, greedy=False)
         new = []
-        for k in K.rows():
-            L2 = L.stack(k)
-            if L2.rank() > r:
-                L, r = L2, r + 1
-                new.append(P.sum(c * P.monomial(*mons[j]) for j, c in enumerate(k) if c))
+        for k in kernel:
+            if L.insert(k):
+                f = P.sum(c * P.monomial(*mons[j]) for j, c in sorted(k.items()))
+                new.append(f / f.lc())      # monic in the term order of P
         cache[h] = new          # published last (Ctrl-C)
         return new
 
@@ -1502,7 +1669,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
 
         OUTPUT:
 
-        An ideal of the cover ring, generated by weighted homogeneous
+        An ideal of the cover ring, generated by monic weighted homogeneous
         polynomials that are new in their weight (not in the ideal of
         relations of lower weight).
 

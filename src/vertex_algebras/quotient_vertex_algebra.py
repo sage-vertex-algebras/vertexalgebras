@@ -1379,6 +1379,22 @@ class QuotientVertexAlgebra(VertexAlgebra):
         return [[self._nf(p) for p in poles]
                 for poles in self._ambient._ope_raw_many(dA, dBs)]
 
+    def _nprod_raw_many(self, els, tasks):
+        """
+        The ambient's batch of products of raw dicts
+        (:meth:`~vertex_algebra.VertexAlgebra._nprod_raw_many`), in normal
+        form.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Virasoro(QQ, -22/5, conformal_vector='L'); L = V.gen('L')
+            sage: Q = V / [L.no(L) - 3/10*L.derivative(2)]
+            sage: Q._nprod_raw_many([{((0, 0),): 1}], [(0, -1, 0)])
+            [{((0, 2),): 3/10}]
+        """
+        return [self._nf(d) for d in self._ambient._nprod_raw_many(els, tasks)]
+
     def _nprod_raw(self, dA, n, dB):
         """
         The ``n``-th product of raw dicts, in normal form.

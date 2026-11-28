@@ -4832,6 +4832,39 @@ class VertexAlgebra(CombinatorialFreeModule):
                        if (a, b) not in self._ope_cache])
         return [self._ope_raw(dA, dB) for dB in dBs]
 
+    def _nprod_raw_many(self, els, tasks):
+        """
+        ``[self._nprod_raw(els[i], n, els[j]) for (i, n, j) in tasks]``: one
+        call of the C++ engine if there is one (:meth:`_nprod_raw_batch`,
+        threaded by :class:`VertexAlgebraParallelism`), else one product
+        after the other.  Subalgebras and quotients override it (their
+        products are the root's, resp. the ambient's in normal form).
+
+        INPUT:
+
+        - ``els`` -- a list of raw dicts
+        - ``tasks`` -- a list of triples ``(i, n, j)``
+
+        OUTPUT:
+
+        A list of raw dicts.
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); d = dict(V.gen('L')._monomial_coefficients)
+            sage: V._nprod_raw_many([d], [(0, -1, 0), (0, 1, 0)]) == [V._nprod_raw(d, -1, d),
+            ....:                                                     V._nprod_raw(d, 1, d)]
+            True
+            sage: P = va.Virasoro(QQ, 1/2, conformal_vector='L', implementation='python')
+            sage: P._nprod_raw_many([d], [(0, -1, 0)]) == [P._nprod_raw(d, -1, d)]
+            True
+        """
+        r = self._nprod_raw_batch(els, tasks)
+        if r is not None:
+            return r
+        return [self._nprod_raw(els[i], n, els[j]) for i, n, j in tasks]
+
     def _nprod_raw(self, dA, n, dB):
         """
         ``dA_(n) dB`` as a raw dict, for any integer ``n``.
