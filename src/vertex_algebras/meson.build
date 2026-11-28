@@ -4,6 +4,7 @@ py.install_sources(
   '__init__.py',
   'affine_vertex_algebra.py',
   'bootstrap.py',
+  'c2_algebra.py',
   'catalog.py',
   'commutant_vertex_algebra.py',
   'examples.py',

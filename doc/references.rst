@@ -14,6 +14,11 @@ The docstrings of the library cite the works below as ``[KEY]_``.
    Math. 169 (2007), 219--320, :arxiv:`math/0506056`,
    :doi:`10.1007/s00222-007-0046-1`.
 
+.. [Ara2012] \T. Arakawa, *A remark on the C_2-cofiniteness condition on
+   vertex algebras*, Math. Z. 270 (2012), 559--575, :arxiv:`1004.1492`,
+   :doi:`10.1007/s00209-010-0812-4`; the docstrings use the numbering of
+   the arXiv version (v2).
+
 .. [Ber1978] \G. M. Bergman, *The diamond lemma for ring theory*,
    Adv. Math. 29 (1978), 178--218, :doi:`10.1016/0001-8708(78)90010-5`.
 
@@ -128,6 +133,11 @@ The docstrings of the library cite the works below as ``[KEY]_``.
    :arxiv:`q-alg/9504026` (*The theory of physical superselection sectors
    in terms of vertex operator algebra language*), whose numbering
    differs: the docstrings use the journal's.
+
+.. [Li2005] \H. Li, *Abelianizing vertex algebras*, Comm. Math. Phys.
+   259 (2005), 391--411, :arxiv:`math/0409140`,
+   :doi:`10.1007/s00220-005-1348-z`; the docstrings use the numbering of
+   the arXiv version.
 
 .. [LL2004] \J. Lepowsky, H. Li, *Introduction to vertex operator algebras
    and their representations*, Progress in Mathematics 227, Birkhäuser,
