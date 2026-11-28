@@ -52,9 +52,9 @@ a derivative.  Without a finite set of strong generators (lattice vertex
 algebras) ``C_2(V)_h`` is spanned by all ``a_(-2) b``, ``a``, ``b`` basis
 vectors.  If the lattice has a vector ``q`` of negative norm ``B(q, q) =
 -N`` (indefinite lattices), then ``e^q_(-N-1) e^{-q} = ±1`` lies in
-``C_2(V)``, so ``R_V = 0`` (also for tensor products with such a factor);
-lattices whose form is positive semidefinite but degenerate are not
-covered.  For quotients and subalgebras the basis is
+``C_2(V)``, so ``R_V = 0`` (also for tensor products with such a factor).
+Gram matrices are non-degenerate, so this covers every lattice that is not
+positive definite.  For quotients and subalgebras the basis is
 chosen the same way when their bases are normally ordered monomials.
 
 AUTHORS:
