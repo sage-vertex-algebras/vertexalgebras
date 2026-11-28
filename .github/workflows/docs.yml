@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) Cardiff University 2026
+#
+# Publishes the reference manual on GitHub Pages, by hand only.
+#
+# Nothing here runs on a push: an author starts it (Actions > docs >
+# Run workflow) with the ref to publish (a release tag such as v0.1.0a6, a
+# branch or a commit).  The job `build` builds the manual from that ref with
+# the same environment as the `docs` job of tests.yml (warnings are
+# errors) and uploads it twice: `manual-html` (plain files, to read) and
+# `github-pages` (the same files, what Pages serves).  The job `deploy`
+# then waits for approval in the environment `github-pages`: the author
+# downloads `manual-html` from the run's page, reads it, and approves the
+# deployment there; the files deployed are exactly the ones read.
+# Rejecting (or not approving) leaves the published site as it was.
+#
+# One-time repository settings (not in this file):
+#   Settings > Pages > Source: "GitHub Actions";
+#   Settings > Environments > github-pages > Required reviewers: the
+#   authors (and Deployment branches and tags: allow the tags and branches
+#   to publish from).
+
+name: docs
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag, branch or commit to build the manual from'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false   # never cut a deployment short
+
+defaults:
+  run:
+    shell: bash -el {0}       # login shell: activates the micromamba env
+
+env:
+  # as in tests.yml
+  BUILD_TOOLS: >-
+    meson meson-python ninja pkg-config cython cxx-compiler pip
+
+jobs:
+  build:
+    name: build the manual
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: sage
+          create-args: >-
+            python=3.13 sage=10.10 sphinx furo ${{ env.BUILD_TOOLS }}
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          cache-environment: true
+      - name: Install
+        run: python -m pip install --no-build-isolation .
+      - name: Build without warnings
+        run: sphinx-build -W --keep-going -b html doc "$RUNNER_TEMP/html"
+      - name: Record what was built
+        run: |
+          {
+            echo "ref: ${{ inputs.ref }}"
+            echo "commit: $(git rev-parse HEAD)"
+            echo "version: $(python -c 'import vertex_algebras; print(vertex_algebras.__version__)')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload for review (manual-html)
+        uses: actions/upload-artifact@v4
+        with:
+          name: manual-html
+          path: ${{ runner.temp }}/html
+          if-no-files-found: error
+      - name: Upload for Pages (github-pages)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/html
+
+  deploy:
+    name: deploy (after approval)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
