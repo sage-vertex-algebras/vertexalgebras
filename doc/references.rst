@@ -26,6 +26,10 @@ The docstrings of the library cite the works below as ``[KEY]_``.
    R. Varnhagen, *W-algebras with two and three generators*, Nuclear
    Phys. B 361 (1991), 255--289, :doi:`10.1016/0550-3213(91)90624-7`.
 
+.. [BMS2013] \C. Bruschek, H. Mourtada, J. Schepers, *Arc spaces and the
+   Rogers--Ramanujan identities*, Ramanujan J. 30 (2013), 9--38,
+   :arxiv:`1101.4950`, :doi:`10.1007/s11139-012-9401-y`.
+
 .. [BVY2019] \K. Barron, N. Vander Werf, J. Yang, *Higher level Zhu
    algebras and modules for vertex operator algebras*, J. Pure Appl.
    Algebra 223 (2019), 3295--3317, :arxiv:`1710.04767`,
@@ -150,6 +154,10 @@ The docstrings of the library cite the works below as ``[KEY]_``.
 .. [Thi1991] \K. Thielemans, *A Mathematica package for computing operator
    product expansions*, Internat. J. Modern Phys. C 2 (1991), 787--798,
    :doi:`10.1142/S0129183191001001`.
+
+.. [vEH2021] \J. van Ekeren, R. Heluani, *Chiral homology of elliptic
+   curves and the Zhu algebra*, Comm. Math. Phys. 386 (2021), 495--550,
+   :arxiv:`1804.00017`, :doi:`10.1007/s00220-021-04026-w`.
 
 .. [Wan1998] \W. Wang, *Classification of irreducible modules of*
    `\mathcal{W}_3` *algebra with* `c = -2`, Comm. Math. Phys. 195 (1998),
