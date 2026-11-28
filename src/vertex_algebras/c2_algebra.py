@@ -50,7 +50,11 @@ monomials, and ``R_V`` is the polynomial ring on the strong generators
 filtration ([Li2005]_; [Ara2012]_, Section 2), spanned by the monomials with
 a derivative.  Without a finite set of strong generators (lattice vertex
 algebras) ``C_2(V)_h`` is spanned by all ``a_(-2) b``, ``a``, ``b`` basis
-vectors.  For quotients and subalgebras the basis is
+vectors.  If the lattice has a vector ``q`` of negative norm ``B(q, q) =
+-N`` (indefinite lattices), then ``e^q_(-N-1) e^{-q} = ±1`` lies in
+``C_2(V)``, so ``R_V = 0`` (also for tensor products with such a factor);
+lattices whose form is positive semidefinite but degenerate are not
+covered.  For quotients and subalgebras the basis is
 chosen the same way when their bases are normally ordered monomials.
 
 AUTHORS:
@@ -61,6 +65,7 @@ from sage.categories.algebras import Algebras
 from sage.combinat.free_module import CombinatorialFreeModule
 from sage.matrix.constructor import matrix
 from sage.rings.infinity import Infinity
+from sage.rings.integer_ring import ZZ
 from sage.rings.rational_field import QQ
 
 from .vertex_algebra import _ArtFromRepr
@@ -83,6 +88,93 @@ def _derivative_order(key):
         except (TypeError, ValueError):
             return 0
     return 0
+
+
+def _negative_vector(B):
+    r"""
+    An integer vector ``q`` with ``q^T B q < 0`` for the symmetric rational
+    matrix ``B``, or ``None`` if ``B`` is positive semidefinite (symmetric
+    Gaussian elimination over ``QQ``).
+
+    TESTS::
+
+        sage: from vertex_algebras.c2_algebra import _negative_vector
+        sage: B = matrix([[1, 0], [0, -1]]); q = _negative_vector(B); q, q*B*q
+        ((0, 1), -1)
+        sage: B = matrix([[0, 1], [1, 0]]); q = _negative_vector(B); q, q*B*q
+        ((-1, 2), -4)
+        sage: B = matrix([[2, 3], [3, 2]]); q = _negative_vector(B); q*B*q < 0
+        True
+        sage: [_negative_vector(matrix(B)) for B in ([[2, 1], [1, 2]], [[1, -1], [-1, 1]], [[0]])]
+        [None, None, None]
+    """
+    from sage.matrix.special import identity_matrix
+    from sage.arith.functions import lcm
+    M = matrix(QQ, B)
+    n = M.nrows()
+    P = identity_matrix(QQ, n)      # M = P^T B P, columns of P the vectors
+
+    def integral(v):
+        v = v * lcm([c.denominator() for c in v] + [1])
+        return v.change_ring(ZZ)
+    for k in range(n):              # a basis vector if there is one
+        if M[k, k] < 0:
+            return integral(P.column(k))
+    for k in range(n):
+        if M[k, k] < 0:
+            return integral(P.column(k))
+        if M[k, k] == 0:
+            for j in range(k + 1, n):
+                if M[k, j]:         # t e_k + e_j has norm 2 t M_kj + M_jj = -1
+                    t = -(M[j, j] + 1) / (2 * M[k, j])
+                    return integral(t * P.column(k) + P.column(j))
+            continue
+        for j in range(k + 1, n):
+            c = M[k, j] / M[k, k]
+            if c:
+                M.add_multiple_of_column(j, k, -c)
+                M.add_multiple_of_row(j, k, -c)
+                P.add_multiple_of_column(j, k, -c)
+    return None
+
+
+def _vacuum_in_c2(V):
+    r"""
+    An element ``a_(-n) b = 1`` (``n >= 2``) of ``V`` if one is known, as
+    ``(a, n, b)``, else ``None``.  Known: lattice vertex algebras whose
+    lattice has a vector ``q`` of negative norm ``-N`` (then
+    ``e^q_(-N-1) e^{-q} = ±1``), and tensor products with such a factor.
+
+    TESTS::
+
+        sage: import vertex_algebras as va
+        sage: from vertex_algebras.c2_algebra import _vacuum_in_c2
+        sage: L = va.Lattice(QQ, matrix([[2, 1], [1, -2]]))
+        sage: a, n, b = _vacuum_in_c2(L); a, n, b, a.nproduct(b, -n)
+        (e^(0,1), 3, e^(0,-1), 1)
+        sage: _vacuum_in_c2(va.Lattice(QQ, matrix([[2]]))) is None
+        True
+        sage: V = va.Virasoro(QQ, 1/2).tensor(L); a, n, b = _vacuum_in_c2(V)
+        sage: a.nproduct(b, -n) == V.one()
+        True
+    """
+    from .lattice_vertex_algebra import LatticeVertexAlgebra
+    from .tensor_product_vertex_algebra import TensorProductVertexAlgebra
+    if isinstance(V, LatticeVertexAlgebra):
+        q = _negative_vector(V.gram_matrix())
+        if q is None:
+            return None
+        a, b = V.e(tuple(q)), V.e(tuple(-q))
+        n = 1 - q * matrix(QQ, V.gram_matrix()) * q
+        c = a.nproduct(b, -n).monomial_coefficients().get(V._vacuum_key())
+        return (a / c, n, b)
+    if isinstance(V, TensorProductVertexAlgebra):
+        for i, W in enumerate(V.factors()):
+            t = _vacuum_in_c2(W)
+            if t is not None:
+                a, n, b = t
+                return (V.embed(i, a), n, V.embed(i, b))
+    return None
 
 
 class _C2Keys:
@@ -267,6 +359,18 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         ...
         ValueError: the weight space of weight 0 of ... is infinite dimensional; give a horizontal grade
 
+    An indefinite lattice has ``R_V = 0``: ``e^q_(-2) e^{-q} = 1`` for ``q =
+    (0, 1)`` of norm ``-1``::
+
+        sage: I11 = va.Lattice(QQ, matrix([[1, 0], [0, -1]])); K0, K1 = I11.heisenberg_currents()
+        sage: I11 = I11.with_conformal_vector(K0.no(K0)/2 - K1.no(K1)/2).with_horizontal_grading('lattice')
+        sage: e = I11.e((0, 1)); e.nproduct(I11.e((0, -1)), -2)
+        1
+        sage: R = I11.c2_algebra()
+        sage: R.one(), R(e), R.character(3), R.character(3, horizontal_grade=(0, 1))
+        (0, 0, O(q^3), O(q^3))
+        sage: TestSuite(R).run()
+
     Membership in ``C_2(V)`` is ``R(v) == 0``; ``R.lift(x)`` is the canonical
     representative::
 
@@ -314,6 +418,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         if not R.is_field():
             raise ValueError('the base ring of {} must be a field'.format(V))
         self._V = V
+        self._vacuum = _vacuum_in_c2(V)     # (a, n, b) with a_(-n) b = 1: R_V = 0
         grading = getattr(V, '_grading', None)
         self._group = None if grading is None else grading['group']
         try:
@@ -472,6 +577,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: B.c2_algebra()._grades(1)
             [(-2,), (0,), (2,)]
         """
+        if self._vacuum is not None:
+            return []
         if self._group is None:
             return [None]
         if h < self._all_bounds()[0]:
@@ -524,6 +631,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: B.c2_algebra()._weight_space(2, (0,)).dimension()
             3
         """
+        if self._vacuum is not None:
+            return None
         lb = self._bounds(G)[0]
         if lb is Infinity or h < lb:
             return None
@@ -855,6 +964,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         P = PuiseuxSeriesRing(ZZ, 'q')
         q = P.gen()
         f = P.zero()
+        if self._vacuum is not None:
+            return f.add_bigoh(prec)
         if horizontal_grade is None:
             lb, den = self._all_bounds()
         else:
