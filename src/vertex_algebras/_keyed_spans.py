@@ -168,6 +168,33 @@ def _pivot_rows(M):
     return M.pivot_rows()
 
 
+def _primitive_columns(K):
+    r"""
+    The matrix ``K`` over ``QQ`` with every nonzero column scaled to a
+    primitive integral vector (positive multiples: integral entries with gcd
+    1).  One common denominator, an integer gcd per column and Sage's
+    in-place row scaling of the transpose (the generic ``gcd`` of a list was
+    the larger part of the annihilator updates of large ideals).
+
+    EXAMPLES::
+
+        sage: from vertex_algebras._keyed_spans import _primitive_columns
+        sage: _primitive_columns(matrix(QQ, [[1/2, 4, 0], [1/3, 6, 0]]))
+        [3 2 0]
+        [2 3 0]
+    """
+    from math import gcd
+    T = K.transpose()
+    Z, d = T._clear_denom()
+    m = Z.ncols()
+    entries = Z.list()
+    for i in range(Z.nrows()):
+        g = gcd(*entries[i * m:(i + 1) * m])
+        if g and g != d:
+            T.rescale_row(i, d / g)
+    return T.transpose()
+
+
 def _kernel_columns(M):
     r"""
     A basis (columns, over ``QQ``) of the right kernel of the matrix ``M``
@@ -1272,9 +1299,7 @@ class _Block:
             Knew = Kx * _kernel_columns(Phi.matrix_from_rows(prows))
             if Knew.ncols():
                 # primitive integral columns (the entries stay small)
-                from sage.arith.misc import gcd
-                Z = Knew.transpose()._clear_denom()[0]
-                Knew = matrix(QQ, [r / gcd(r.list()) for r in Z.rows()]).transpose()
+                Knew = _primitive_columns(Knew)
             kkeys = kkeys + newkeys
         out = []
         for i, (v, l) in enumerate(zip(vecs, labels)):

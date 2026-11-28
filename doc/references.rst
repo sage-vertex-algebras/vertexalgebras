@@ -14,12 +14,21 @@ The docstrings of the library cite the works below as ``[KEY]_``.
    Math. 169 (2007), 219--320, :arxiv:`math/0506056`,
    :doi:`10.1007/s00222-007-0046-1`.
 
+.. [Ara2012] \T. Arakawa, *A remark on the C_2-cofiniteness condition on
+   vertex algebras*, Math. Z. 270 (2012), 559--575, :arxiv:`1004.1492`,
+   :doi:`10.1007/s00209-010-0812-4`; the docstrings use the numbering of
+   the arXiv version (v2).
+
 .. [Ber1978] \G. M. Bergman, *The diamond lemma for ring theory*,
    Adv. Math. 29 (1978), 178--218, :doi:`10.1016/0001-8708(78)90010-5`.
 
 .. [BFKNRV1991] \R. Blumenhagen, M. Flohr, A. Kliem, W. Nahm, A. Recknagel,
    R. Varnhagen, *W-algebras with two and three generators*, Nuclear
    Phys. B 361 (1991), 255--289, :doi:`10.1016/0550-3213(91)90624-7`.
+
+.. [BMS2013] \C. Bruschek, H. Mourtada, J. Schepers, *Arc spaces and the
+   Rogers--Ramanujan identities*, Ramanujan J. 30 (2013), 9--38,
+   :arxiv:`1101.4950`, :doi:`10.1007/s11139-012-9401-y`.
 
 .. [BVY2019] \K. Barron, N. Vander Werf, J. Yang, *Higher level Zhu
    algebras and modules for vertex operator algebras*, J. Pure Appl.
@@ -129,6 +138,11 @@ The docstrings of the library cite the works below as ``[KEY]_``.
    in terms of vertex operator algebra language*), whose numbering
    differs: the docstrings use the journal's.
 
+.. [Li2005] \H. Li, *Abelianizing vertex algebras*, Comm. Math. Phys.
+   259 (2005), 391--411, :arxiv:`math/0409140`,
+   :doi:`10.1007/s00220-005-1348-z`; the docstrings use the numbering of
+   the arXiv version.
+
 .. [LL2004] \J. Lepowsky, H. Li, *Introduction to vertex operator algebras
    and their representations*, Progress in Mathematics 227, Birkhäuser,
    Boston (2004), :doi:`10.1007/978-0-8176-8186-9`.
@@ -140,6 +154,10 @@ The docstrings of the library cite the works below as ``[KEY]_``.
 .. [Thi1991] \K. Thielemans, *A Mathematica package for computing operator
    product expansions*, Internat. J. Modern Phys. C 2 (1991), 787--798,
    :doi:`10.1142/S0129183191001001`.
+
+.. [vEH2021] \J. van Ekeren, R. Heluani, *Chiral homology of elliptic
+   curves and the Zhu algebra*, Comm. Math. Phys. 386 (2021), 495--550,
+   :arxiv:`1804.00017`, :doi:`10.1007/s00220-021-04026-w`.
 
 .. [Wan1998] \W. Wang, *Classification of irreducible modules of*
    `\mathcal{W}_3` *algebra with* `c = -2`, Comm. Math. Phys. 195 (1998),

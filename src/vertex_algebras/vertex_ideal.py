@@ -694,6 +694,7 @@ class FinitelyGeneratedVertexIdeal(VertexAlgebraIdeal):
         self._M = {}            # (w, G, graded) -> (echelon, vecs)
         self._I = {}            # (w, G, graded) -> echelon
         self._Icert = {}        # (w, G, graded) -> [(i, j, word)] by label
+        self._Ivecs = {}        # (w, G, graded) -> [raw dict] by label
         self._gens = []
         self._wdata = None
         self._grading = None
@@ -1357,24 +1358,52 @@ class FinitelyGeneratedVertexIdeal(VertexAlgebraIdeal):
         sp = self._M.get(key)
         if sp is not None:
             return sp
-        sp = self._new_space()
+        # the ideal's key order: _ideal_space takes this span over
+        sp = (KeyedSpan(self._V.base_ring(), key_order=self._V._key_order),
+              [], [])
         phi = self._phi(w, G)
         if phi >= 0:
+            V = self._V
             cands = []                       # (vector, provenance)
             n0 = self._closure_N(graded).get((w, G))
             if n0 is not None:
                 cands.extend(zip(n0[1], n0[2]))
+            # the raising products, as one batch of engine products.  Only
+            # ORDERED raising words: x_(n) acts on the vectors whose
+            # outermost raising mode is <= (xi, n).  They span: a commutator
+            # [x_(n), y_(m)] = Σ_k C(n, k) (x_(k) y)_(n+m-k) expands into
+            # words of smaller total generator weight (finite sums on
+            # weights bounded below), so bubble sorting writes every word as
+            # ordered raising modes on N.  The candidates are inserted with
+            # N first, then by increasing outermost mode (the loop order), so
+            # the vectors kept with outermost mode <= m span the ordered
+            # words up to m, at every weight.
+            els = [dict(x['el']._monomial_coefficients) for x in self._X]
+            outer = [self._xphi(x, graded) for x in self._X]
+            tasks, provs, offsets = [], [], {}
             for xi, x in enumerate(self._X):
-                phx = self._xphi(x, graded)
+                phx = outer[xi]
                 # raising: 0 < phx - n - 1 <= phi
                 for n in range(ceil(phx - 1 - phi), ceil(phx - 1)):
                     w2 = w - (x['h'] - n - 1)
                     G2 = self._gadd(G, x['g'], -1) if graded else None
                     sub = self._module_space(w2, G2, graded)
-                    for y, (j, word) in zip(sub[1], sub[2]):
-                        z = x['el'].nproduct(y, n)
-                        if not z.is_zero():
-                            cands.append((z, (j, ((xi, n),) + word)))
+                    off = offsets.get((w2, G2))
+                    if off is None:
+                        off = offsets[(w2, G2)] = len(els)
+                        els.extend(dict(y._monomial_coefficients)
+                                   for y in sub[1])
+                    for k, (j, word) in enumerate(sub[2]):
+                        if word:
+                            yi, m = word[0]
+                            if outer[yi] - m - 1 > 0 and (yi, m) > (xi, n):
+                                continue        # not ordered
+                        tasks.append((xi, n, off + k))
+                        provs.append((j, ((xi, n),) + word))
+            for d, prov in zip(V._nprod_raw_many(els, tasks), provs):
+                z = V._el_from_dict(d)
+                if not z.is_zero():
+                    cands.append((z, prov))
             self._add_many(sp, cands)
         self._M[key] = sp
         return sp
@@ -1385,8 +1414,10 @@ class FinitelyGeneratedVertexIdeal(VertexAlgebraIdeal):
         leading monomials as pivots.
 
         Spanned by the derivatives ``∂^i`` of the module spaces of weight ``W -
-        i``; rows labelled by ``_Icert`` entries ``(i, j, word)`` (certificates
-        for :meth:`express`).
+        i``, computed as the module space of weight ``W`` plus the derivatives
+        of the vectors kept at weight ``W - 1``; rows labelled by ``_Icert``
+        entries ``(i, j, word)`` (certificates for :meth:`express`), the
+        vectors kept in ``_Ivecs``.
 
         TESTS::
 
@@ -1449,23 +1480,41 @@ class FinitelyGeneratedVertexIdeal(VertexAlgebraIdeal):
         ech = self._I.get(key)
         if ech is not None:
             return ech
-        ech = KeyedSpan(self._V.base_ring(), key_order=self._V._key_order)
-        cert = []
+        V = self._V
+        # the span starts as that of the module space M_W (its vectors are
+        # independent, and later weights use only its vectors): taken over,
+        # or rebuilt if an interrupted run took it
+        sub = self._module_space(W, G, graded)
+        vecs = [dict(y._monomial_coefficients) for y in sub[1]]
+        cert = [(0, j, word) for j, word in sub[2]]
+        ech = sub[0]
+        if ech is None:
+            ech = KeyedSpan(V.base_ring(), key_order=V._key_order)
+            ech.insert_many(vecs, labels=list(range(len(vecs))))
+        else:
+            self._M[key] = (None, sub[1], sub[2])
         phi = self._phi(W, G)
-        cands = []
-        for i in range(floor(phi) + 1 if phi >= 0 else 0):
-            sub = self._module_space(W - i, G, graded)
-            for y, (j, word) in zip(sub[1], sub[2]):
-                z = y.derivative(i)
-                if not z.is_zero():
-                    cands.append((z, (i, j, word)))
-        flags = ech.insert_many([dict(z._monomial_coefficients)
-                                 for z, _ in cands],
-                                labels=list(range(len(cands))))
+        cands = []                      # (raw dict, certificate)
+        if phi >= 1:
+            # Σ_i ∂^i M_{W-i} = M_W + ∂ I_{W-1}: the derivatives of the
+            # vectors kept at weight W - 1 (a vector dropped there depends
+            # on earlier ones, so would its derivative here: the same
+            # vectors are kept as from all the ∂^i M_{W-i})
+            low = (W - 1, G, graded)
+            self._ideal_space(W - 1, G, graded)
+            for d, (i, j, word) in zip(self._Ivecs[low], self._Icert[low]):
+                z = {k: c for k, c in V._deriv_raw(d, 1).items() if c}
+                if z:
+                    cands.append((z, (i + 1, j, word)))
+        n0 = len(cert)
+        flags = ech.insert_many([z for z, _ in cands],
+                                labels=list(range(n0, n0 + len(cands))))
         for (z, c), ok in zip(cands, flags):
             if ok:
+                vecs.append(z)
                 cert.append(c)
         ech._labels = list(range(len(cert)))
+        self._Ivecs[key] = vecs
         self._Icert[key] = cert         # first: _I marks the space as done
         self._I[key] = ech
         return ech

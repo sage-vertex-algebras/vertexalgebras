@@ -73,6 +73,7 @@ Zhu algebras
 
    reference/zhu_algebra
    reference/higher_zhu_algebra
+   reference/c2_algebra
    reference/zhu_algebra_module
 
 Modules

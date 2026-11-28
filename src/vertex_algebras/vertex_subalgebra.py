@@ -1089,6 +1089,21 @@ class SubspaceVertexAlgebra(VertexAlgebra):
         """
         return self._root._ope_raw_many(dA, dBs)
 
+    def _nprod_raw_many(self, els, tasks):
+        """
+        The root's batch of products of raw dicts
+        (:meth:`~vertex_algebra.VertexAlgebra._nprod_raw_many`).
+
+        TESTS::
+
+            sage: from vertex_algebras.universal_vertex_algebra import UniversalVertexAlgebra
+            sage: H = UniversalVertexAlgebra(QQ, ['J'], {('J', 'J'): [0, 1]}, degrees={'J': 1})
+            sage: J = H.gen('J'); S = H.subalgebra([J.no(J)/2], names=['L'])
+            sage: S._nprod_raw_many([{((0, 0),): 1}], [(0, -1, 0)])
+            [{((0, 0), (0, 0)): 1}]
+        """
+        return self._root._nprod_raw_many(els, tasks)
+
     def _nprod_raw(self, dA, n, dB):
         """
         The root's ``n``-th product of raw dicts.
