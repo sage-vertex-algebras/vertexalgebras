@@ -1901,13 +1901,22 @@ class VertexAlgebras(Category_over_base_ring):
                 from .zhu_algebra import _zhu_algebra
                 return _zhu_algebra(self, twist, level)
 
-            def c2_algebra(self):
+            def c2_algebra(self, algorithm=None):
                 r"""
                 Zhu's ``C_2`` algebra ``R_V = V / C_2(V)`` [Zhu1996]_, a
                 :class:`c2_algebra.C2Algebra`: a (super)commutative algebra
                 with a Poisson bracket, computed exactly weight by weight
                 (and grade by grade for a horizontal grading: finite
                 dimensional spaces of fixed weight and grade needed).
+
+                INPUT:
+
+                - ``algorithm`` -- (default: ``None``) ``'free'`` (universal
+                  vertex algebras, the default for them: ``R_V`` is the
+                  polynomial algebra on the generators, ``C_2(V)`` spanned
+                  by the monomials with a derivative) or
+                  ``'linear_algebra'`` (``C_2(V)`` from its spanning set,
+                  weight by weight; the default otherwise)
 
                 EXAMPLES::
 
@@ -1917,7 +1926,7 @@ class VertexAlgebras(Category_over_base_ring):
                     (True, 0)
                 """
                 from .c2_algebra import C2Algebra
-                return C2Algebra(self)
+                return C2Algebra(self, algorithm)
 
 
 class VertexOperatorAlgebras(Category_over_base_ring):

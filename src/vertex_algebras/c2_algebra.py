@@ -48,7 +48,9 @@ generated) vertex algebra this basis consists of the derivative-free
 monomials, and ``R_V`` is the polynomial ring on the strong generators
 (exterior in the odd ones): ``C_2(V)`` is the first step ``F^1 V`` of Li's
 filtration ([Li2005]_; [Ara2012]_, Section 2), spanned by the monomials with
-a derivative.  Without a finite set of strong generators (lattice vertex
+a derivative.  Universal vertex algebras use this directly (``algorithm='free'``,
+their default): no linear algebra, products by merging monomials;
+``algorithm='linear_algebra'`` computes them like every other algebra.  Without a finite set of strong generators (lattice vertex
 algebras) ``C_2(V)_h`` is spanned by all ``a_(-2) b``, ``a``, ``b`` basis
 vectors.  If the lattice has a vector ``q`` of negative norm ``B(q, q) =
 -N`` (indefinite lattices), then ``e^q_(-N-1) e^{-q} = ±1`` lies in
@@ -382,20 +384,40 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         True
     """
     @staticmethod
-    def __classcall__(cls, V):
+    def __classcall__(cls, V, algorithm=None):
         r"""
-        The key is ``V``.
+        The key is ``V`` and the algorithm (``None`` normalised: ``'free'``
+        for universal vertex algebras, else ``'linear_algebra'``).
 
         TESTS::
 
             sage: import vertex_algebras as va
             sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L')
-            sage: V.c2_algebra() is V.c2_algebra()
+            sage: V.c2_algebra() is V.c2_algebra(algorithm='free')
             True
+            sage: V.c2_algebra(algorithm='linear_algebra') is V.c2_algebra()
+            False
+            sage: V.c2_algebra(algorithm='fast')
+            Traceback (most recent call last):
+            ...
+            ValueError: algorithm must be None, 'free' or 'linear_algebra'
+            sage: L = va.Lattice(QQ, matrix([[2]])); J = L.J(0)
+            sage: L.with_conformal_vector(J.no(J)/4).c2_algebra(algorithm='free')
+            Traceback (most recent call last):
+            ...
+            ValueError: algorithm='free' needs a universal vertex algebra
         """
-        return super().__classcall__(cls, V)
+        from .universal_vertex_algebra import UniversalVertexAlgebra
+        if algorithm not in (None, 'free', 'linear_algebra'):
+            raise ValueError("algorithm must be None, 'free' or 'linear_algebra'")
+        free = isinstance(V, UniversalVertexAlgebra)
+        if algorithm is None:
+            algorithm = 'free' if free else 'linear_algebra'
+        if algorithm == 'free' and not free:
+            raise ValueError("algorithm='free' needs a universal vertex algebra")
+        return super().__classcall__(cls, V, algorithm)
 
-    def __init__(self, V):
+    def __init__(self, V, algorithm):
         r"""
         TESTS::
 
@@ -403,6 +425,32 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
             sage: TestSuite(R).run()
             sage: TestSuite(va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra()).run()
+            sage: TestSuite(va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra(
+            ....:     algorithm='linear_algebra')).run()
+
+        ``algorithm='free'`` agrees with ``'linear_algebra'`` (bases,
+        products, Poisson brackets), also for odd generators and gradings::
+
+            sage: def agree(V, weights, grades=(None,)):
+            ....:     Rf, Rl = V.c2_algebra(), V.c2_algebra(algorithm='linear_algebra')
+            ....:     B = [x for h in weights for G in grades
+            ....:          for x in Rf.homogeneous_component_basis(h, G)]
+            ....:     return (all(Rl(Rf.lift(x)) != 0 for x in B)
+            ....:             and all(Rf.lift(x) == Rl.lift(Rl(Rf.lift(x))) for x in B)
+            ....:             and all(Rf.lift(x * y) == Rl.lift(Rl(Rf.lift(x)) * Rl(Rf.lift(y)))
+            ....:                     and Rf.lift(Rf.poisson_bracket(x, y))
+            ....:                         == Rl.lift(Rl.poisson_bracket(Rf.lift(x), Rf.lift(y)))
+            ....:                     for x in B[:8] for y in B[:8])
+            ....:             and all(Rf.character(4, G) == Rl.character(4, G) for G in grades))
+            sage: agree(va.NeveuSchwarz(QQ, 1, conformal_vector='L'), [i/2 for i in range(9)])
+            True
+            sage: agree(va.Affine(QQ, ['A', 1], 1), range(4))
+            True
+            sage: agree(va.FermionicGhosts(QQ, b_weight=2), range(-1, 4))
+            True
+            sage: agree(va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge'),
+            ....:       range(3), range(-2, 3))
+            True
             sage: TestSuite(va.BosonicGhosts(QQ, beta_weight=1,
             ....:                            horizontal_grading='charge').c2_algebra()).run()
             sage: va.Virasoro(QQ['t'], 1, conformal_vector='L').c2_algebra()
@@ -418,6 +466,7 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         if not R.is_field():
             raise ValueError('the base ring of {} must be a field'.format(V))
         self._V = V
+        self._free = algorithm == 'free'
         self._vacuum = _vacuum_in_c2(V)     # (a, n, b) with a_(-n) b = 1: R_V = 0
         grading = getattr(V, '_grading', None)
         self._group = None if grading is None else grading['group']
@@ -661,17 +710,28 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         TESTS::
 
             sage: import vertex_algebras as va
-            sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
-            sage: d = R._data(6); d['keys']
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L')
+            sage: d = V.c2_algebra(algorithm='linear_algebra')._data(6); d['keys']
             [((0, 4),), ((0, 1), (0, 1)), ((0, 2), (0, 0)), ((0, 0), (0, 0), (0, 0))]
             sage: d['pivots'], d['index']
             ((0, 1, 2), {((0, 0), (0, 0), (0, 0)): 3})
+
+        With ``algorithm='free'`` only ``'keys'`` (the derivative-free
+        monomials) and ``'index'``::
+
+            sage: V.c2_algebra()._data(6)
+            {'index': {((0, 0), (0, 0), (0, 0)): 0}, 'keys': [((0, 0), (0, 0), (0, 0))]}
         """
         h = QQ(h)
         d = self._weights.get((h, G))
         if d is not None:
             return d
         F = self.base_ring()
+        if self._free:
+            keys = self._free_keys(h, G)
+            d = {'keys': keys, 'index': {k: j for j, k in enumerate(keys)}}
+            self._weights[(h, G)] = d
+            return d
         W = self._weight_space(h, G)
         if W is None:
             d = {'keys': [], 'elements': [], 'coords': None,
@@ -723,6 +783,53 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
         W = self._weight_space(QQ(h), G)
         return [] if W is None else list(W.basis())
 
+    def _free_keys(self, h, G):
+        r"""
+        The derivative-free basis keys of weight ``h`` and grade ``G`` of a
+        universal vertex algebra, in canonical order (letters ``(i, 0)`` by
+        increasing ``i``; odd letters at most once).  Enumerated directly
+        when every generator has positive weight, else filtered from the
+        weight space.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: R = va.Affine(QQ, ['A', 1], 1).c2_algebra()
+            sage: R._free_keys(2, None)
+            [((0, 0), (0, 0)), ((0, 0), (1, 0)), ((0, 0), (2, 0)), ((1, 0), (1, 0)), ((1, 0), (2, 0)), ((2, 0), (2, 0))]
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge')
+            sage: B.c2_algebra()._free_keys(2, (-1,))
+            [((0, 0), (0, 0), (1, 0), (1, 0), (1, 0))]
+        """
+        V = self._V
+        if self._vacuum is not None:
+            return []
+        data = V._weight_data()
+        hs = [QQ(x) for x in data['h']]
+        n = len(hs)
+        odd = [bool(V._parities.get(i, 0)) for i in range(n)]
+        if not all(x > 0 for x in hs):
+            W = self._weight_space(h, G)
+            if W is None:
+                return []
+            return sorted(k for k in W.basis_keys() if not _derivative_order(k))
+        out = []
+
+        def rec(i, rest, letters):
+            if rest == 0:
+                out.append(tuple(letters))
+                return
+            if i == n:
+                return
+            c = 0
+            while c * hs[i] <= rest and (c <= 1 or not odd[i]):
+                rec(i + 1, rest - c * hs[i], letters + [(i, 0)] * c)
+                c += 1
+        rec(0, QQ(h), [])
+        if G is not None:
+            out = [k for k in out if V._grade_key(k) == G]
+        return sorted(out)
+
     def _element_of(self, m):
         r"""
         The basis vector of ``V_{h,G}`` of the key ``m = (h, G, k)``.
@@ -734,6 +841,8 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R._element_of((4, None, ((0, 0), (0, 0))))
             :L L:
         """
+        if self._free:
+            return self._V._from_dict({m[2]: self.base_ring().one()})
         d = self._data(m[0], m[1])
         return d['elements'][d['keys'].index(m[2])]
 
@@ -749,6 +858,9 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: R._retract_homogeneous(4, None, L.no(L) + 3*L.derivative(2))
             {(4, None, ((0, 0), (0, 0))): 1}
         """
+        if self._free:
+            return {(h, G, k): c for k, c in x.monomial_coefficients().items()
+                    if not _derivative_order(k)}
         d = self._data(h, G)
         if not d['keys']:
             return {}
@@ -872,6 +984,13 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             grades = [self._grade_in(horizontal_grade)]
         out = []
         for G in grades:
+            if self._free:
+                W = self._weight_space(weight, G)
+                if W is not None:
+                    out.extend(self._V._from_dict({k: self.base_ring().one()})
+                               for k in sorted(W.basis_keys(), key=lambda k: -_derivative_order(k))
+                               if _derivative_order(k))
+                continue
             d = self._data(weight, G)
             E = d['elements']
             out.extend(self._V.sum(c * E[j] for j, c in enumerate(r) if c)
@@ -1177,8 +1296,42 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
             sage: x = R.homogeneous_component_basis(2)[0]; x * x
             [:L L:]
         """
+        if self._free:
+            return self._free_product(m1, m2)
         a, b = self._element_of(m1), self._element_of(m2)
         return self.retract(a.nproduct(b, -1))
+
+    def _free_product(self, m1, m2):
+        r"""
+        The product of two derivative-free monomials of a universal vertex
+        algebra: the merged letters in canonical order (increasing
+        generator index), with the Koszul sign of the odd letters; ``0`` if
+        an odd letter repeats.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: N = va.NeveuSchwarz(QQ, 1, conformal_vector='L'); R = N.c2_algebra()
+            sage: G, L = R(N.gen('G')), R(N.gen('L'))
+            sage: G * L, L * G, G * G
+            ([:L G:], [:L G:], 0)
+        """
+        V = self._V
+        letters = [(l, j, V._parities.get(l[0], 0) % 2) for j, l in enumerate(m1[2] + m2[2])]
+        # stable sort by generator index; sign from the odd letters' inversions
+        order = sorted(range(len(letters)), key=lambda j: letters[j][0][0])
+        sign = 1
+        oddpos = [j for j in order if letters[j][2]]
+        for a in range(len(oddpos)):
+            for b in range(a + 1, len(oddpos)):
+                if oddpos[a] > oddpos[b]:
+                    sign = -sign
+        key = tuple(letters[j][0] for j in order)
+        if any(letters[j][2] and key[t] == key[t + 1]
+               for t, j in enumerate(order[:-1])):
+            return self.zero()
+        G = m1[1] if m1[1] is None else self._group.add(m1[1], m2[1])
+        return self.term((m1[0] + m2[0], G, key), self.base_ring()(sign))
 
     def poisson_bracket(self, x, y):
         r"""
