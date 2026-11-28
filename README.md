@@ -5,6 +5,8 @@ Vertex algebras and vertex superalgebras for [SageMath](https://www.sagemath.org
 **Status:** preview release (version 0.1.0a5). The interface may still
 change.
 
+What's new in each version: [`CHANGELOG.md`](https://github.com/simonjwood/vertexalgebras/blob/main/CHANGELOG.md).
+
 ## What it does
 
 - **Universal vertex algebras** from strong generators and their OPEs
@@ -49,6 +51,10 @@ change.
   sectors: `V.zhu_algebra(twist='ramond')`), and the **higher Zhu
   algebras** of Dong–Li–Mason (`V.zhu_algebra(level=n)`); modules over
   them (`A.module(...)`, `A.verma_module(λ)`).
+- **Zhu's C_2 algebra** R_V = V/C_2(V) with its Poisson bracket
+  (`V.c2_algebra()`): characters, presentations and C_2-cofiniteness up
+  to a weight, the associated variety, and the arc algebra with a test of
+  classical freeness up to a weight.
 - **Modules:** the adjoint module, the simple modules of lattice vertex
   algebras (`V.simple_module(λ)`, `V.simple_modules()`), modules induced
   from modules over the Zhu algebra (`V.induced_module(U)`,
@@ -535,6 +541,9 @@ vectors are enumerated with [PARI](https://pari.math.u-bordeaux.fr).
 - **Zhu algebras:** [Zhu1996], [FZ1992]; half-integer weights [KW1994];
   H-twisted Zhu algebras [DSK2006]; higher Zhu algebras [DLM1998] in the
   model of [He2017], with the caveat of [BVY2019].
+- **C_2 algebras:** [Zhu1996]; the Poisson structure [Li2005]; the
+  associated variety [Ara2012]; arc spaces [BMS2013] and classical
+  freeness [vEH2021].
 - **Modules:** induced modules [Zhu1996], [DLM1998]; module criteria
   [Li1996]; homomorphisms from the vacuum module [Li1994]; spectral flow
   [Li1997].
@@ -556,6 +565,10 @@ vectors are enumerated with [PARI](https://pari.math.u-bordeaux.fr).
 - [Ara2007] T. Arakawa, *Representation theory of W-algebras*, Invent.
   Math. 169 (2007), 219–320, [arXiv:math/0506056](https://arxiv.org/abs/math/0506056),
   [doi:10.1007/s00222-007-0046-1](https://doi.org/10.1007/s00222-007-0046-1).
+- [Ara2012] T. Arakawa, *A remark on the C_2-cofiniteness condition on
+  vertex algebras*, Math. Z. 270 (2012), 559–575,
+  [arXiv:1004.1492](https://arxiv.org/abs/1004.1492),
+  [doi:10.1007/s00209-010-0812-4](https://doi.org/10.1007/s00209-010-0812-4).
 - [Ben1991] D. J. Benson, *Representations and cohomology I*, Cambridge
   Stud. Adv. Math. 30, Cambridge University Press (1991),
   [doi:10.1017/CBO9780511623615](https://doi.org/10.1017/CBO9780511623615).
@@ -566,6 +579,10 @@ vectors are enumerated with [PARI](https://pari.math.u-bordeaux.fr).
   R. Varnhagen, *W-algebras with two and three generators*, Nuclear Phys. B
   361 (1991), 255–289,
   [doi:10.1016/0550-3213(91)90624-7](https://doi.org/10.1016/0550-3213(91)90624-7).
+- [BMS2013] C. Bruschek, H. Mourtada, J. Schepers, *Arc spaces and the
+  Rogers–Ramanujan identities*, Ramanujan J. 30 (2013), 9–38,
+  [arXiv:1101.4950](https://arxiv.org/abs/1101.4950),
+  [doi:10.1007/s11139-012-9401-y](https://doi.org/10.1007/s11139-012-9401-y).
 - [BVY2019] K. Barron, N. Vander Werf, J. Yang, *Higher level Zhu algebras
   and modules for vertex operator algebras*, J. Pure Appl. Algebra 223
   (2019), 3295–3317, [arXiv:1710.04767](https://arxiv.org/abs/1710.04767),
@@ -658,6 +675,9 @@ vectors are enumerated with [PARI](https://pari.math.u-bordeaux.fr).
   [doi:10.1006/jabr.1997.7126](https://doi.org/10.1006/jabr.1997.7126);
   based on the first part of the preprint [arXiv:q-alg/9504026](https://arxiv.org/abs/q-alg/9504026),
   whose numbering differs.
+- [Li2005] H. Li, *Abelianizing vertex algebras*, Comm. Math. Phys. 259
+  (2005), 391–411, [arXiv:math/0409140](https://arxiv.org/abs/math/0409140),
+  [doi:10.1007/s00220-005-1348-z](https://doi.org/10.1007/s00220-005-1348-z).
 - [LL2004] J. Lepowsky, H. Li, *Introduction to vertex operator algebras
   and their representations*, Progr. Math. 227, Birkhäuser (2004),
   [doi:10.1007/978-0-8176-8186-9](https://doi.org/10.1007/978-0-8176-8186-9).
@@ -671,6 +691,10 @@ vectors are enumerated with [PARI](https://pari.math.u-bordeaux.fr).
 - [Thi1995] K. Thielemans, *An algorithmic approach to operator product
   expansions, W-algebras and W-strings*, PhD thesis, KU Leuven (1995),
   [arXiv:hep-th/9506159](https://arxiv.org/abs/hep-th/9506159).
+- [vEH2021] J. van Ekeren, R. Heluani, *Chiral homology of elliptic curves
+  and the Zhu algebra*, Comm. Math. Phys. 386 (2021), 495–550,
+  [arXiv:1804.00017](https://arxiv.org/abs/1804.00017),
+  [doi:10.1007/s00220-021-04026-w](https://doi.org/10.1007/s00220-021-04026-w).
 - [Wei1994] C. A. Weibel, *An introduction to homological algebra*,
   Cambridge Stud. Adv. Math. 38, Cambridge University Press (1994),
   [doi:10.1017/CBO9781139644136](https://doi.org/10.1017/CBO9781139644136).

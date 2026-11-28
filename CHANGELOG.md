@@ -1,0 +1,90 @@
+# Changelog
+
+All notable changes to `sage-vertex-algebras`. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/): each version
+lists what was added, changed, deprecated, removed and fixed. Versions
+are numbered as Python packages are; until 0.1.0 the interface may still
+change.
+
+## [Unreleased]
+
+### Added
+
+- **Zhu's C_2 algebra** R_V = V/C_2(V) with its Poisson bracket
+  (`V.c2_algebra()`, for conformally graded vertex algebras):
+  elements, `lift`, `poisson_bracket`; bases of C_2(V) and of R_V by
+  weight, also by horizontal grade; the character; a presentation as a
+  quotient of a polynomial ring up to a weight (`cover_ring`,
+  `ideal_up_to`); C_2-cofiniteness (`is_c2_cofinite`: `True` or
+  `Unknown`) and the associated variety up to a weight; the arc algebra,
+  its character and a test of classical freeness up to a weight
+  (`arc_ideal_up_to`, `arc_algebra_character`,
+  `is_classically_free_up_to`). For universal vertex algebras R_V is
+  the polynomial algebra on the generators, read off without linear
+  algebra; lattice vertex algebras of lattices that are not positive
+  definite have R_V = 0.
+- Example notebook `17_c2_algebras.ipynb`: the C_2 algebra of the
+  Virasoro algebra and of minimal models, presentations, associated
+  varieties, arc algebras and the Rogers–Ramanujan identities.
+
+### Changed
+
+- Ideals and submodules are computed faster: raising operators are
+  applied in a fixed order only, products are computed in batches, and
+  submodules skip the weight spaces their generators cannot reach (about
+  three times faster for the ideal of L_1(sl_2) up to weight 10, about
+  twice as fast for submodules of affine modules). The results are the
+  same.
+- README: the quick install is a list of steps; using the notebooks and
+  testing the installation have their own sections, for every way of
+  installing; the hints are under "Troubleshooting".
+
+### Fixed
+
+- README, "Testing the installation": with Sage 10.10 the doctest
+  command also ran pytest and ended with "no tests ran" instead of "All
+  tests passed!"; the command now tests the installed package's files.
+
+## [0.1.0a5] - 2026-11-24
+
+Second preview release. This release is about installation; the
+mathematics is unchanged from 0.1.0a4.
+
+### Added
+
+- `install.sh`: installs Miniforge (unless conda is installed already),
+  a conda environment with SageMath, the package and a copy of the
+  example notebooks, on Linux, macOS and Windows (in WSL), asking before
+  each step; no administrator rights, no changes to shell settings.
+- The example notebooks and the test suite come with the package:
+  `python -m vertex_algebras.examples <folder>` copies the notebooks,
+  their guide and the tests to a new folder.
+- README: sections on upgrading and uninstalling.
+
+### Changed
+
+- SageMath 10.10 or later is required (was 10.9). Importing the package
+  with an older Sage stops with a message saying so.
+- README: the installation guide is rewritten (quick install, conda and
+  pip, from the repository).
+- The interrupt (Ctrl-C) time limits of the extended tests allow for
+  slower machines.
+
+### Fixed
+
+- `tests/platform_report.sh` works in a downloaded release folder and in
+  a copied notebook folder, and no longer shows a build error when the
+  package was installed with pip.
+
+### Removed
+
+- Support for Sage 10.9, whose doctester crashed on macOS (the known
+  issue of 0.1.0a4).
+
+## [0.1.0a4] - 2026-11-21
+
+First public preview release.
+
+[Unreleased]: https://github.com/simonjwood/vertexalgebras/compare/v0.1.0a5...HEAD
+[0.1.0a5]: https://github.com/simonjwood/vertexalgebras/compare/v0.1.0a4...v0.1.0a5
+[0.1.0a4]: https://github.com/simonjwood/vertexalgebras/releases/tag/v0.1.0a4
