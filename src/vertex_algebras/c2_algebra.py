@@ -28,6 +28,17 @@ is finite linear algebra in the weight space ``V_h``.  This module computes
 library whose weight spaces are finite dimensional (universal algebras,
 quotients, subalgebras, lattice and tensor product algebras, ...).
 
+**Presentations.** The images ``[s]`` of the strong generators generate
+``R_V``, so ``R_V = P/I`` for the polynomial ring ``P`` on them
+(:meth:`C2Algebra.cover_ring`, weighted by conformal weight).
+:meth:`C2Algebra.ideal_up_to` computes the relations generated in weights
+up to a bound, weight by weight (the kernel of ``P_h -> (R_V)_h`` modulo
+the multiples of lower relations).  Its zero set contains the associated
+variety ``X_V`` ([Ara2012]_; :meth:`C2Algebra.associated_variety_up_to`),
+and if ``P/I`` is already finite dimensional, so is ``R_V``
+(:meth:`C2Algebra.is_c2_cofinite`).  Even strong generators of positive
+weight only, for now.
+
 **Horizontal gradings.** If ``V`` has a horizontal grading by an abelian
 group (``V.with_horizontal_grading``), then ``C_2(V)`` is a graded
 subspace, ``R_V`` is graded by weight and grade, and everything above is
@@ -65,6 +76,7 @@ AUTHORS:
 """
 from sage.categories.algebras import Algebras
 from sage.combinat.free_module import CombinatorialFreeModule
+from sage.misc.cachefunc import cached_method
 from sage.matrix.constructor import matrix
 from sage.rings.infinity import Infinity
 from sage.rings.integer_ring import ZZ
@@ -1266,6 +1278,344 @@ class C2Algebra(_ArtFromRepr, CombinatorialFreeModule):
                     x = a.nproduct(b, -2)
                     yield x if G is None else self._grade_parts(x).get(G, 0)
             h1 += step
+
+    # ------------------------------------------------------------------ #
+    #  Presentation, associated variety, C_2-cofiniteness                 #
+    # ------------------------------------------------------------------ #
+
+    def _cover_generators(self):
+        r"""
+        The strong generators used by the presentation: ``(element, weight,
+        grade)`` triples, all even and of positive weight; a
+        ``NotImplementedError`` otherwise.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()._cover_generators()
+            ((L, 2, None),)
+            sage: va.NeveuSchwarz(QQ, 1, conformal_vector='L').c2_algebra()._cover_generators()
+            Traceback (most recent call last):
+            ...
+            NotImplementedError: presentations of C_2 algebras with odd strong generators are not implemented
+            sage: va.BosonicGhosts(QQ, beta_weight=1, horizontal_grading='charge').c2_algebra()._cover_generators()
+            Traceback (most recent call last):
+            ...
+            NotImplementedError: presentations need strong generators of positive weight
+        """
+        if self._gens is None:
+            raise NotImplementedError('presentations need a finite set of strong '
+                                      'generators, which {} does not have'.format(self._V))
+        if self._odd:
+            raise NotImplementedError('presentations of C_2 algebras with odd strong '
+                                      'generators are not implemented')
+        if not all(h > 0 for s, h, G in self._gens):
+            raise NotImplementedError('presentations need strong generators of '
+                                      'positive weight')
+        return self._gens
+
+    @cached_method
+    def cover_ring(self, names=None):
+        r"""
+        The polynomial ring ``P`` on the strong generators of ``V`` (split
+        into homogeneous components for a horizontal grading), which maps
+        onto ``R_V`` (``x_s -> [s]``), with the weighted degree reverse
+        lexicographic order of the conformal weights.
+
+        INPUT:
+
+        - ``names`` -- (default: ``None``) the variable names; default the
+          names of the strong generators if they are identifiers, else
+          ``x0, x1, ...``
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: P = va.W3(QQ, 2).c2_algebra().cover_ring(); P
+            Multivariate Polynomial Ring in L, W over Rational Field
+            sage: P.term_order()
+            Weighted degree reverse lexicographic term order with weights (2, 3)
+            sage: va.Affine(QQ, ['A', 1], 1).c2_algebra().cover_ring()
+            Multivariate Polynomial Ring in x0, x1, x2 over Rational Field
+        """
+        from sage.arith.functions import lcm
+        from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
+        from sage.rings.polynomial.term_order import TermOrder
+        gens = self._cover_generators()
+        if names is None:
+            names = [str(s) for s, h, G in gens]
+            if not all(n.isidentifier() for n in names) or len(set(names)) < len(names):
+                names = ['x{}'.format(i) for i in range(len(gens))]
+        names = tuple(names)
+        if len(names) != len(gens):
+            raise ValueError('{} names needed'.format(len(gens)))
+        D = lcm([h.denominator() for s, h, G in gens])
+        w = tuple(int(h * D) for s, h, G in gens)
+        return PolynomialRing(self.base_ring(), len(names), names,
+                              order=TermOrder('wdegrevlex', w))
+
+    def _cover_weights(self):
+        r"""
+        The conformal weights of the variables of :meth:`cover_ring`.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: va.W3(QQ, 2).c2_algebra()._cover_weights()
+            (2, 3)
+        """
+        return tuple(h for s, h, G in self._cover_generators())
+
+    def _cover_image(self, e):
+        r"""
+        The image in ``R_V`` of the monomial of the cover ring with exponent
+        tuple ``e`` (cached).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.W3(QQ, 2); R = V.c2_algebra()
+            sage: R._cover_image((1, 1)) == R(V.gen('L')) * R(V.gen('W'))
+            True
+        """
+        e = tuple(e)
+        memo = self.__dict__.setdefault('_cover_images', {})
+        x = memo.get(e)
+        if x is None:
+            i = next((i for i, a in enumerate(e) if a), None)
+            if i is None:
+                x = self.one()
+            else:
+                f = list(e)
+                f[i] -= 1
+                x = self(self._cover_generators()[i][0]) * self._cover_image(f)
+            memo[e] = x
+        return x
+
+    def _cover_monomials(self, h):
+        r"""
+        The exponent tuples of the monomials of the cover ring of weight
+        ``h``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: va.W3(QQ, 2).c2_algebra()._cover_monomials(6)
+            [(0, 2), (3, 0)]
+        """
+        hs = self._cover_weights()
+        n = len(hs)
+        out = []
+
+        def rec(i, rest, e):
+            if i == n:
+                if rest == 0:
+                    out.append(tuple(e))
+                return
+            c = 0
+            while c * hs[i] <= rest:
+                rec(i + 1, rest - c * hs[i], e + [c])
+                c += 1
+        rec(0, QQ(h), [])
+        return sorted(out)
+
+    def _relations(self, h):
+        r"""
+        The new relations of weight ``h`` (cached): polynomials of the cover
+        ring spanning the kernel of ``P_h -> (R_V)_h`` modulo the multiples
+        of the relations of lower weight.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: R = va.Virasoro(QQ, 1/2, conformal_vector='L').c2_algebra()
+            sage: R._relations(4)
+            []
+            sage: V = va.Virasoro(QQ, -22/5, conformal_vector='L'); L = V.gen('L')
+            sage: R = V.quotient([L.no(L) - 3/10*L.derivative(2)]).c2_algebra()
+            sage: R._relations(6), R._relations(4)
+            ([], [L^2])
+        """
+        from sage.arith.functions import lcm
+        h = QQ(h)
+        cache = self.__dict__.setdefault('_relations_cache', {})
+        if h in cache:
+            return cache[h]
+        step = QQ((1, lcm([w.denominator() for w in self._cover_weights()])))
+        h1 = QQ(0)
+        while h1 < h:               # the relations of lower weight first
+            self._relations(h1)
+            h1 += step
+        P = self.cover_ring()
+        F = self.base_ring()
+        mons = self._cover_monomials(h)
+        col = {e: j for j, e in enumerate(mons)}
+        images = [self._cover_image(e) for e in mons]
+        keys = sorted({m for x in images for m in x.support()}, key=str)
+        kidx = {m: j for j, m in enumerate(keys)}
+        A = matrix(F, len(mons), len(keys))
+        for i, x in enumerate(images):
+            for m, c in x:
+                A[i, kidx[m]] = c
+        K = A.left_kernel().basis_matrix()
+        # the multiples of the relations of lower weight
+        hs = self._cover_weights()
+        rows = []
+        for h1 in sorted(cache):
+            if h1 >= h:
+                continue
+            for f in cache[h1]:
+                for e in self._cover_monomials(h - h1):
+                    g = P.monomial(*e) * f
+                    v = [F.zero()] * len(mons)
+                    for ex, c in g.dict().items():
+                        v[col[tuple(ex)]] = c
+                    rows.append(v)
+        L = matrix(F, rows, ncols=len(mons))
+        r = L.rank()
+        new = []
+        for k in K.rows():
+            L2 = L.stack(k)
+            if L2.rank() > r:
+                L, r = L2, r + 1
+                new.append(P.sum(c * P.monomial(*mons[j]) for j, c in enumerate(k) if c))
+        cache[h] = new          # published last (Ctrl-C)
+        return new
+
+    def ideal_up_to(self, max_weight):
+        r"""
+        The ideal of relations of ``R_V`` in the :meth:`cover_ring` ``P``
+        generated in conformal weights up to ``max_weight``: ``P/I`` and
+        ``R_V`` agree in all weights up to ``max_weight``, and ``R_V`` is a
+        quotient of ``P/I``.
+
+        INPUT:
+
+        - ``max_weight`` -- a conformal weight
+
+        OUTPUT:
+
+        An ideal of the cover ring, generated by weighted homogeneous
+        polynomials that are new in their weight (not in the ideal of
+        relations of lower weight).
+
+        EXAMPLES:
+
+        The universal Virasoro algebra has no relations; the Lee-Yang model
+        ``(2, 5)`` has ``R_V = C[L]/(L^2)``, the Ising model ``(3, 4)``
+        ``C[L]/(L^3)``::
+
+            sage: import vertex_algebras as va
+            sage: R = va.Virasoro(QQ, -22/5, conformal_vector='L').c2_algebra()
+            sage: R.ideal_up_to(10)
+            Ideal (0) of Multivariate Polynomial Ring in L over Rational Field
+            sage: V = va.Virasoro(QQ, -22/5, conformal_vector='L'); L = V.gen('L')
+            sage: LY = V.quotient([L.no(L) - 3/10*L.derivative(2)])
+            sage: LY.c2_algebra().ideal_up_to(10)
+            Ideal (L^2) of Multivariate Polynomial Ring in L over Rational Field
+
+        ``L_1(sl_2)``: the universal affine algebra modulo ``:E E:``; the
+        relations of weight 2 span the five dimensional complement of the
+        trivial representation in ``S^2(sl_2)``::
+
+            sage: A = va.Affine(QQ, ['A', 1], 1, names=['E', 'H', 'F']); E, H, F = A.gens()
+            sage: R = A.quotient([E.no(E)]).c2_algebra()
+            sage: I = R.ideal_up_to(3); I.gens()
+            [F^2, H*F, H^2 - 2*E*F, E*H, E^2]
+        """
+        from sage.arith.functions import lcm
+        P = self.cover_ring()
+        den = lcm([h.denominator() for h in self._cover_weights()])
+        gens = []
+        h = QQ(0)
+        step = QQ((1, den))
+        while h <= max_weight:
+            gens.extend(self._relations(h))
+            h += step
+        return P.ideal(gens) if gens else P.ideal([P.zero()])
+
+    def associated_variety_up_to(self, max_weight):
+        r"""
+        The zero set of :meth:`ideal_up_to` in the affine space of the
+        :meth:`cover_ring`, with its radical ideal: it contains the
+        associated variety ``X_V`` (the zero set of the whole ideal of
+        relations, [Ara2012]_), and the containment may be strict.
+
+        INPUT:
+
+        - ``max_weight`` -- a conformal weight
+
+        EXAMPLES:
+
+        The Lee-Yang model and ``L_1(sl_2)`` have ``X_V = {0}``::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Virasoro(QQ, -22/5, conformal_vector='L'); L = V.gen('L')
+            sage: R = V.quotient([L.no(L) - 3/10*L.derivative(2)]).c2_algebra()
+            sage: R.associated_variety_up_to(4)
+            Closed subscheme of Affine Space of dimension 1 over Rational Field defined by:
+              L
+            sage: A = va.Affine(QQ, ['A', 1], 1, names=['E', 'H', 'F']); E, H, F = A.gens()
+            sage: A.quotient([E.no(E)]).c2_algebra().associated_variety_up_to(2).defining_polynomials()
+            (F, H, E)
+
+        Up to weight 1 no relation is seen yet::
+
+            sage: A.quotient([E.no(E)]).c2_algebra().associated_variety_up_to(1).dimension()
+            3
+
+        ``L_{-1/2}(sl_2)``, the even part of the ``beta gamma`` system with
+        weights ``1/2``: its first relations have weight 4 (the singular
+        vector of the admissible level), and the variety is the nilpotent
+        cone of ``sl_2`` [Ara2012]_::
+
+            sage: B = va.BosonicGhosts(QQ, beta_weight=1/2); b, g = B.gens()
+            sage: R = B.subalgebra([b.no(b), b.no(g), g.no(g)]).c2_algebra()
+            sage: [len(R._relations(h)) for h in range(1, 5)]
+            [0, 0, 0, 5]
+            sage: X = R.associated_variety_up_to(4); X.defining_polynomials(), X.dimension()
+            ((x1^2 - x0*x2,), 2)
+        """
+        from sage.schemes.affine.affine_space import AffineSpace
+        P = self.cover_ring()
+        I = self.ideal_up_to(max_weight).radical()
+        return AffineSpace(P).subscheme(I.gens())
+
+    def is_c2_cofinite(self, max_weight):
+        r"""
+        Whether ``V`` is ``C_2``-cofinite (``R_V`` finite dimensional), as
+        far as the relations up to ``max_weight`` decide it: ``True`` if
+        ``P/I`` is finite dimensional for ``I =``
+        :meth:`ideal_up_to` ``(max_weight)`` (``R_V`` is a quotient of it),
+        else ``Unknown`` (relations of higher weight may still cut it down).
+
+        INPUT:
+
+        - ``max_weight`` -- a conformal weight
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Virasoro(QQ, -22/5, conformal_vector='L'); L = V.gen('L')
+            sage: R = V.quotient([L.no(L) - 3/10*L.derivative(2)]).c2_algebra()
+            sage: R.is_c2_cofinite(2), R.is_c2_cofinite(4)
+            (Unknown, True)
+            sage: V.c2_algebra().is_c2_cofinite(10)
+            Unknown
+
+        ``P/I`` bounds the dimension of ``R_V``; here it is exact (``P/I``
+        vanishes above the weights checked)::
+
+            sage: A = va.Affine(QQ, ['A', 1], 1, names=['E', 'H', 'F']); E, H, F = A.gens()
+            sage: R = A.quotient([E.no(E)]).c2_algebra()
+            sage: R.is_c2_cofinite(2), R.ideal_up_to(2).normal_basis()
+            (True, [E*F, F, H, E, 1])
+        """
+        from sage.misc.unknown import Unknown
+        I = self.ideal_up_to(max_weight)
+        if I.is_zero() and self.cover_ring().ngens():
+            return Unknown
+        return True if I.dimension() == 0 else Unknown
 
     Element = C2AlgebraElement
 
