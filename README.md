@@ -459,8 +459,9 @@ For more examples, see the [notebooks](https://github.com/simonjwood/vertexalgeb
   [`examples/README.md`](https://github.com/simonjwood/vertexalgebras/blob/main/examples/README.md)):
   the main families of vertex algebras, subalgebras, ideals and quotients,
   cosets, W-algebras, Zhu algebras, modules and morphisms, fusion and
-  extensions, the OPE bootstrap, and research examples (singular vectors in
-  affine vertex algebras, the triplet algebras, Virasoro fusion at c = 0).
+  extensions, the OPE bootstrap, research examples (singular vectors in
+  affine vertex algebras, the triplet algebras, Virasoro fusion at c = 0),
+  and Zhu's C_2 algebra (`17_c2_algebras.ipynb`).
 
 Computations run serially by default. `VertexAlgebraParallelism().set(n)`
 (from `vertex_algebras`) lets the C++ engines use `n` threads for the

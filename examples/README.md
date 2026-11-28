@@ -1,6 +1,6 @@
 # Example notebooks
 
-Sixteen Jupyter notebooks that introduce the package through worked
+Seventeen Jupyter notebooks that introduce the package through worked
 examples, numbered in reading order. They are saved with their outputs, so
 they can be read without running them. To run them, open them in a Jupyter
 session with the SageMath kernel, with the package installed (see the
@@ -26,6 +26,7 @@ topics that appear in several notebooks.
 | 06–07 | Constructions inside an algebra | subalgebras, ideals, quotients, commutants and cosets |
 | 08–12 | Further structures | W-algebras, Zhu algebras, modules, fusion and extensions, the OPE bootstrap |
 | 13–16 | Research examples | longer computations that reproduce results from the literature |
+| 17 | Further structures, continued | Zhu's $C_2$ algebra, associated varieties, arc algebras (added after the research examples; it assumes only 01 and 03–06) |
 
 A notebook only assumes notebooks with smaller numbers, so reading in order
 always works. To reach a particular notebook sooner, follow its
@@ -471,6 +472,36 @@ and threads* above.
   `mode_matrix(a, n)`.
 - **Prerequisites:** 10, 11.
 
+### Further structures, continued
+
+#### [17 Zhu's C₂ algebra](17_c2_algebras.ipynb)
+
+Zhu's $C_2$ algebra $R_V = V/C_2(V)$, a Poisson algebra computed exactly
+weight by weight: the universal Virasoro algebra ($R_V = \mathbb C[x]$),
+the minimal models ($R_V = \mathbb C[x]/(x^{N/2})$, of the dimension of
+Zhu's algebra), presentations $R_V = P/I$ up to a weight and
+$C_2$-cofiniteness ($L_1(\mathfrak{sl}_2)$, and the $A_1$ lattice),
+associated varieties (the nilpotent cone of $\mathfrak{sl}_2$ for
+$L_{-1/2}(\mathfrak{sl}_2)$), odd generators, tensor products, indefinite
+lattices ($R_V = 0$), horizontal gradings, and arc algebras with classical
+freeness (the Lee–Yang model is classically free up to the weights
+checked, the Ising model is not).
+
+- **Sections:** 1 The universal Virasoro algebra: $R_V = \mathbb C[x]$;
+  2 Minimal models and $C_2$-cofiniteness; 3 Presentations:
+  $L_1(\mathfrak{sl}_2)$ and the $A_1$ lattice; 4 Associated varieties:
+  $L_{-1/2}(\mathfrak{sl}_2)$ and the nilpotent cone; 5 Odd generators,
+  tensor products and indefinite lattices; 6 Horizontal gradings: the
+  $\beta\gamma$ system with $\gamma$ of weight 0; 7 Arc algebras and
+  classical freeness; 8 Limitations.
+- **Main methods:** `V.c2_algebra()`, `R(v)`, `R.lift(x)`,
+  `R.poisson_bracket(x, y)`, `R.character(prec)`,
+  `R.homogeneous_component_basis(h)`, `R.c2_subspace_basis(h)`,
+  `R.cover_ring()`, `R.ideal_up_to(W)`, `R.is_c2_cofinite(W)`,
+  `R.associated_variety_up_to(W)`, `R.arc_ideal_up_to(W)`,
+  `R.arc_algebra_character(prec)`, `R.is_classically_free_up_to(W)`.
+- **Prerequisites:** 01, 06; sections 3–6 use 03, 04 and 05.
+
 ## Index of topics
 
 Topics that appear in several notebooks; "03 §6" means
@@ -478,15 +509,15 @@ Topics that appear in several notebooks; "03 §6" means
 
 | topic | where |
 |---|---|
-| characters and weight spaces | 01 §5; 04 §2; 05 §2; 06 §§4–5 |
+| characters and weight spaces | 01 §5; 04 §2; 05 §2; 06 §§4–5; 17 |
 | singular vectors | 03 §6; 06 §5; 10 §4; 13 |
-| minimal models | 06 §5; 09 §§6, 10; 11 §§1, 3 |
+| minimal models | 06 §5; 09 §§6, 10; 11 §§1, 3; 17 §§2, 7 |
 | superconformal algebras | 07 §3; 08 §6; 09 §§5, 10; 12 §5 |
-| tensor products | 04 §9; 05 §7; 07 §3; 09 §9 |
+| tensor products | 04 §9; 05 §7; 07 §3; 09 §9; 17 §5 |
 | morphisms of vertex algebras | 04 §11; 05 §§4, 6, 7; 10 §9 |
 | presentations and Jacobi identities | 06 §6; 12; 15 §2 |
-| gradings by abelian groups | 03 §5; 04 §2; 10 §6; 13 |
-| Zhu algebras | 08 §8; 09; 10 §3; 15 §§3, 8 |
+| gradings by abelian groups | 03 §5; 04 §2; 10 §6; 13; 17 §6 |
+| Zhu algebras | 08 §8; 09; 10 §3; 15 §§3, 8; 17 §2 |
 | twisted and higher Zhu algebras | 08 §8; 09 §§10–11; 10 §3; 15 §8 |
 | Verma and induced modules | 08 §9; 10 §§4, 7; 16 |
 | fusion products | 11; 15 §9; 16 |

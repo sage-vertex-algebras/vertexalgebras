@@ -460,7 +460,7 @@ EOF
     else
         cat <<EOF
 
-The package includes 16 example notebooks and its test suite.  The script
+The package includes 17 example notebooks and its test suite.  The script
 can copy them to the folder $(show_path "$NOTEBOOKS"), where you can run
 and change them (another folder: bash install.sh --notebooks FOLDER).
 EOF
