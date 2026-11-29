@@ -451,12 +451,14 @@ class _FreeModeEngine:
             return None
         out = self._E.act_many(Es, Vs, [(int(e), int(n), int(v)) for e, n, v in tasks], int(nthreads))
         cout, down = K._cout, K._down
+        if down is not None:
+            cout = lambda t, c=cout: down(c(t))
         keys, key = self._keys, self.key
         res = []
         for el in out:
             d = {}
             for i, t in el:
-                x = cout(t) if down is None else down(cout(t))
+                x = cout(t)
                 if x:
                     k = keys.get(i)
                     d[k if k is not None else key(i)] = x
@@ -507,6 +509,9 @@ class _FreeModeModule(_GeneratorActions):
         self._data = V._weight_data()
         self._gen_cache = {}
         self._act_cache = {}
+        # word -> (outer word, zero modes, leading coefficient, other terms):
+        # the filtration recursion of _word_matrix, shared by the modules
+        self._word_splits = {}
         self._mengine = None
         self._mengine_built = False
 
@@ -2823,10 +2828,16 @@ def _word_matrix(A, gmat, cache, w, d):
         M = gmat[w]
     else:
         rl = cre + low
-        prod = dict(A._P.apply_word(rl, {zer: R.one()}))
-        c0 = prod.pop(w)
+        P = A._P
+        split = P._word_splits.get(w)
+        if split is None:
+            # the module's matrices do not enter: computed once per algebra
+            prod = dict(P.apply_word(rl, {zer: R.one()}))
+            c0 = prod.pop(w)
+            split = P._word_splits[w] = (c0, tuple(prod.items()))
+        c0, rest = split
         M = gmat[rl] * _word_matrix(A, gmat, cache, zer, d)
-        for k, c in prod.items():
+        for k, c in rest:
             M = M - c * _word_matrix(A, gmat, cache, k, d)
         M = M / c0
     M.set_immutable()

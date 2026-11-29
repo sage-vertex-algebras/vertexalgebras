@@ -35,6 +35,12 @@ change.
   three times faster for the ideal of L_1(sl_2) up to weight 10, about
   twice as fast for submodules of affine modules). The results are the
   same.
+- Induced modules of quotients (`induced_module_up_to`), projective
+  covers and Ext^1 are about 10% faster: no actions into pieces the
+  relations already fill, cached conversions of the engines'
+  coefficients, the recursion of the higher Zhu algebras' module
+  matrices shared by all modules of an algebra. The results are the
+  same.
 - README: the quick install is a list of steps; using the notebooks and
   testing the installation have their own sections, for every way of
   installing; the hints are under "Troubleshooting".

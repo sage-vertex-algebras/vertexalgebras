@@ -775,6 +775,41 @@ def _engine_ring(F):
     return None
 
 
+# the number of rationals ``_rational_out()`` keeps per engine kernel
+_RATIONAL_CACHE = 1 << 16
+
+
+def _rational_out(QQ):
+    r"""
+    The conversion of an engine coefficient ``[((), num, den)]`` over
+    ``QQ`` to a rational, with a cache of ``_RATIONAL_CACHE`` values
+    (the coefficients of a batch of products repeat: a closure round
+    converts millions of terms, mostly small rationals; Sage's rationals
+    are immutable, so sharing them is safe).
+
+    EXAMPLES::
+
+        sage: from vertex_algebras.vertex_algebra import _rational_out
+        sage: f = _rational_out(QQ); f([((), -3, 4)]), f([((), -3, 4)]) is f([((), -3, 4)])
+        (-3/4, True)
+        sage: f([((), 2**200, 3)]) == 2**200 / 3
+        True
+    """
+    cache = {}
+    get = cache.get
+    limit = _RATIONAL_CACHE
+
+    def cout(t):
+        t0 = t[0]
+        r = get(t0)
+        if r is None:
+            r = QQ((t0[1], t0[2]))
+            if len(cache) < limit:
+                cache[t0] = r
+        return r
+    return cout
+
+
 class _EngineKernel:
     r"""
     The Python side of an algebra's C++ engine: the engine computes over a
@@ -837,7 +872,7 @@ class _EngineKernel:
         if kind == 'q':
             self._cin = lambda x: [((), int(x.numerator()),
                                     int(x.denominator()))]
-            self._cout = lambda t: QQ((t[0][1], t[0][2]))
+            self._cout = _rational_out(QQ)
         elif kind == 'nmod':
             self._cin = lambda x: [((), int(x), 1)]
             self._cout = lambda t: F(t[0][1])

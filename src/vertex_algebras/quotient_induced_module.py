@@ -347,17 +347,40 @@ class _RelationSubmoduleUpTo(VertexAlgebraSubmodule):
             k = next(iter(z))
             return (M._tdeg(k), M._grade_key(k) if self._graded_pieces else None)
 
+        sizes = {}
+
+        def full(p):
+            """Whether the span of the piece ``p`` is the whole piece of
+            ``M`` (then every candidate there lies in it: most pieces of a
+            closure end full, e.g. the projective covers of the triplet
+            algebras)."""
+            e = store.get(p)
+            if e is None:
+                return False
+            n = sizes.get(p)
+            if n is None:
+                t = p[0]
+                for k in M._keys_of_tdeg(t):
+                    q = (t, M._grade_key(k) if self._graded_pieces else None)
+                    sizes[q] = sizes.get(q, 0) + 1
+                n = sizes.setdefault(p, 0)
+            return e.rank() == n
+
         def insert(cands):
             """Insert the candidate vectors (by piece, in batches: the dense
             backend for large ones); the new ones join the queue.  Zero
-            candidates and repeats up to a scalar are dropped first (most
-            of a closure round: W(2) at depth 6, 304076 candidates, 65394
-            distinct up to scalars, rank 1866)."""
+            candidates, candidates in full pieces and repeats up to a
+            scalar are dropped first (most of a closure round: W(2) at
+            depth 6, 304076 candidates, 65394 distinct up to scalars, rank
+            1866)."""
             by = {}
             seen = set()
             for z in cands:
                 z = {k: c for k, c in z.items() if c}
                 if not z:
+                    continue
+                p = piece_of(z)
+                if p[0] > self._depth or full(p):
                     continue
                 lead = max(z, key=M._key_order)
                 c0 = z[lead]
@@ -365,9 +388,7 @@ class _RelationSubmoduleUpTo(VertexAlgebraSubmodule):
                 if sig in seen:
                     continue
                 seen.add(sig)
-                p = piece_of(z)
-                if p[0] <= self._depth:
-                    by.setdefault(p, []).append(z)
+                by.setdefault(p, []).append(z)
             new = 0
             for p, zs in by.items():
                 e = store.get(p)
@@ -384,8 +405,11 @@ class _RelationSubmoduleUpTo(VertexAlgebraSubmodule):
             gens = [xd for _, xd, _, _ in self._X]
             while queue:
                 vecs = [z for z, _ in queue]
-                tasks = [(xi, n, zi) for zi, (_, (t, _)) in enumerate(queue)
-                         for xi, (_, _, h, _) in enumerate(self._X) for n in self._modes(h, t)]
+                # modes into full pieces are skipped (their results lie in
+                # the span)
+                tasks = [(xi, n, zi) for zi, (_, (t, G)) in enumerate(queue)
+                         for xi, (_, _, h, sh) in enumerate(self._X) for n in self._modes(h, t)
+                         if not full((t + h - n - 1, self._shift(G, sh)))]
                 queue.clear()
                 insert(self._batch(gens, vecs, tasks))
 
@@ -402,7 +426,7 @@ class _RelationSubmoduleUpTo(VertexAlgebraSubmodule):
         # the commutator formula of the generators on the standard vectors
         self._ndefects = 0
         while self._commutators:
-            new = insert(self._defects(store))
+            new = insert(self._defects(store, full))
             self._ndefects += new
             if not new:
                 break
@@ -439,13 +463,15 @@ class _RelationSubmoduleUpTo(VertexAlgebraSubmodule):
             r = [M._action_raw(els[e], n, vecs[v]) for e, n, v in tasks]
         return r
 
-    def _defects(self, store):
+    def _defects(self, store, full=None):
         r"""The defects of the commutator formula ``g_(p) h_(q) v - s h_(q)
         g_(p) v - Σ_j C(p, j) (g_(j) h)_(p+q-j) v`` for generators ``g, h`` and
         the standard basis vectors ``v`` (no leading monomial of ``store``) of
         twisted degree ``<= depth``, intermediate degrees in ``[0, depth]``:
         the inner modes in one batch, the outer modes and the composite
-        terms in a second one.
+        terms in a second one.  With ``full`` (a predicate on pieces),
+        the defects in pieces ``p`` with ``full(p)`` (the span is the
+        whole piece) are not computed.
 
         The universal Virasoro algebra satisfies the Jacobi identity: every
         defect vanishes.
@@ -476,16 +502,22 @@ class _RelationSubmoduleUpTo(VertexAlgebraSubmodule):
                 p = (t, M._grade_key(k) if self._graded_pieces else None)
                 e = store.get(p)
                 if e is None or k not in e.pivots():
-                    vs.append((k, t))
+                    vs.append((k, p))
             t += step
         # the triples (v, (i, ni), (j, nj)) and the inner modes they need
+        # (none whose defect lies in a full piece ``full(p)``: it lies in
+        # the span)
         triples = []
         inner = {}
-        for vi, (k, t) in enumerate(vs):
-            for i, (_, _, hi, _) in enumerate(X):
-                for j, (_, _, hj, _) in enumerate(X):
+        for vi, (k, (t, Gv)) in enumerate(vs):
+            for i, (_, _, hi, shi) in enumerate(X):
+                for j, (_, _, hj, shj) in enumerate(X):
+                    if full is not None:
+                        G2 = self._shift(self._shift(Gv, shi), shj)
                     for nj in self._modes(hj, t):
                         for ni in self._modes(hi, t + hj - nj - 1):
+                            if full is not None and full((t + hi - ni - 1 + hj - nj - 1, G2)):
+                                continue
                             if 0 <= t + hi - ni - 1 <= self._depth:
                                 triples.append((vi, i, ni, j, nj))
                                 inner.setdefault((j, nj, vi), len(inner))
