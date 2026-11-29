@@ -2512,17 +2512,22 @@ class KeyedSpan:
         parent = {}
         first = [None] * n
         seen_blocks = {}
-        bo = self._block_of
+        get = self._block_of.get
         for i, v in enumerate(vecs):
             f = None
+            vb = set()      # the blocks of this vector: one union each
             for k, c in v.items():
                 if not c:
                     continue
-                b = bo.get(k)
+                b = get(k)
                 if b is None:
                     node = ('k', k)
                 else:
-                    node = ('b', id(b))
+                    ib = id(b)
+                    if ib in vb:
+                        continue
+                    vb.add(ib)
+                    node = ('b', ib)
                     seen_blocks[node] = b
                 f = node if f is None else _union(parent, f, node)
             first[i] = f

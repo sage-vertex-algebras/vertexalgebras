@@ -2692,14 +2692,17 @@ class _InducedModuleEngine:
         out = self._E.act_many(E, Vs, [(int(e), int(n), int(v)) for e, n, v in tasks],
                                int(nthreads))
         cout, down = K._cout, K._down
-        key = self.key
+        if down is not None:
+            cout = lambda t, c=cout: down(c(t))
+        keys, key = self._keys, self.key
         res = []
         for el in out:
             d = {}
             for i, t in el:
-                x = cout(t) if down is None else down(cout(t))
+                x = cout(t)
                 if x:
-                    d[key(i)] = x
+                    k = keys.get(i)
+                    d[k if k is not None else key(i)] = x
             res.append(d)
         return res
 
