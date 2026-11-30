@@ -5,7 +5,7 @@ Vertex algebras and vertex superalgebras for [SageMath](https://www.sagemath.org
 **Status:** preview release (version 0.1.0a5). The interface may still
 change.
 
-What's new in each version: [`CHANGELOG.md`](https://github.com/simonjwood/vertexalgebras/blob/main/CHANGELOG.md).
+What's new in each version: [`CHANGELOG.md`](https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/CHANGELOG.md).
 
 ## What it does
 
@@ -148,7 +148,7 @@ more details.
 **Step 2: download the script and run it**, on any of the systems above:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/simonjwood/vertexalgebras/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/sage-vertex-algebras/vertexalgebras/main/install.sh
 bash install.sh
 ```
 
@@ -210,7 +210,7 @@ routes have not been tested yet.
 ### From the repository (for development)
 
 ```
-git clone https://github.com/simonjwood/vertexalgebras.git
+git clone https://github.com/sage-vertex-algebras/vertexalgebras.git
 cd vertexalgebras
 conda activate sage
 conda install --freeze-installed meson meson-python ninja pkg-config   # once per environment
@@ -417,7 +417,7 @@ Other hints:
   into the environment.
 
 If something else goes wrong, please
-[open an issue](https://github.com/simonjwood/vertexalgebras/issues) and
+[open an issue](https://github.com/sage-vertex-algebras/vertexalgebras/issues) and
 attach the platform report (see "Testing the installation" above). If the
 installation itself failed, so that there is nothing to test, include
 instead the whole output of `bash install.sh` (or, by hand, the output of
@@ -449,9 +449,9 @@ sage: Q.zhu_algebra_up_to(6).dimension()
 2
 ```
 
-For more examples, see the [notebooks](https://github.com/simonjwood/vertexalgebras/tree/main/examples)
+For more examples, see the [notebooks](https://github.com/sage-vertex-algebras/vertexalgebras/tree/main/examples)
 (their index:
-[examples/README.md](https://github.com/simonjwood/vertexalgebras/blob/main/examples/README.md)).
+[examples/README.md](https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/examples/README.md)).
 
 ## Documentation
 
@@ -460,9 +460,9 @@ For more examples, see the [notebooks](https://github.com/simonjwood/vertexalgeb
   doc/_build/html` (with the package installed; `doc/requirements.txt`
   lists what the build needs), then open `doc/_build/html/index.html`.
 - The example notebooks in
-  [`examples/`](https://github.com/simonjwood/vertexalgebras/tree/main/examples),
+  [`examples/`](https://github.com/sage-vertex-algebras/vertexalgebras/tree/main/examples),
   numbered in reading order from `01_getting_started.ipynb` (the index is
-  [`examples/README.md`](https://github.com/simonjwood/vertexalgebras/blob/main/examples/README.md)):
+  [`examples/README.md`](https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/examples/README.md)):
   the main families of vertex algebras, subalgebras, ideals and quotients,
   cosets, W-algebras, Zhu algebras, modules and morphisms, fusion and
   extensions, the OPE bootstrap, research examples (singular vectors in
@@ -713,8 +713,8 @@ University of Hamburg.
 
 Licensed under the GNU General Public License, version 2 or later
 (GPL-2.0-or-later); see
-[LICENSE](https://github.com/simonjwood/vertexalgebras/blob/main/LICENSE).
+[LICENSE](https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/LICENSE).
 
 To cite the package, see
-[CITATION.cff](https://github.com/simonjwood/vertexalgebras/blob/main/CITATION.cff)
+[CITATION.cff](https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/CITATION.cff)
 (GitHub's "Cite this repository").

@@ -29,6 +29,9 @@ change.
 
 ### Changed
 
+- The project moved to the GitHub organisation `sage-vertex-algebras`:
+  the repository is now https://github.com/sage-vertex-algebras/vertexalgebras
+  (the old addresses redirect); all links point there.
 - Ideals and submodules are computed faster: raising operators are
   applied in a fixed order only, products are computed in batches, and
   submodules skip the weight spaces their generators cannot reach (about
@@ -91,6 +94,6 @@ mathematics is unchanged from 0.1.0a4.
 
 First public preview release.
 
-[Unreleased]: https://github.com/simonjwood/vertexalgebras/compare/v0.1.0a5...HEAD
-[0.1.0a5]: https://github.com/simonjwood/vertexalgebras/compare/v0.1.0a4...v0.1.0a5
-[0.1.0a4]: https://github.com/simonjwood/vertexalgebras/releases/tag/v0.1.0a4
+[Unreleased]: https://github.com/sage-vertex-algebras/vertexalgebras/compare/v0.1.0a5...HEAD
+[0.1.0a5]: https://github.com/sage-vertex-algebras/vertexalgebras/compare/v0.1.0a4...v0.1.0a5
+[0.1.0a4]: https://github.com/sage-vertex-algebras/vertexalgebras/releases/tag/v0.1.0a4

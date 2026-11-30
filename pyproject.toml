@@ -28,5 +28,5 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/simonjwood/vertexalgebras"
-Changelog = "https://github.com/simonjwood/vertexalgebras/blob/main/CHANGELOG.md"
+Repository = "https://github.com/sage-vertex-algebras/vertexalgebras"
+Changelog = "https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/CHANGELOG.md"

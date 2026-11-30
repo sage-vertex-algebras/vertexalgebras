@@ -35,7 +35,7 @@ MIN_SAGE="$MIN_SAGE_MAJOR.$MIN_SAGE_MINOR"
 
 PACKAGE=sage-vertex-algebras
 PIP_SPEC=$PACKAGE
-ISSUES=https://github.com/simonjwood/vertexalgebras/issues
+ISSUES=https://github.com/sage-vertex-algebras/vertexalgebras/issues
 MINIFORGE_URL=https://github.com/conda-forge/miniforge/releases/latest/download
 
 ENV_NAME=sage
@@ -172,7 +172,7 @@ case "$OS" in
         fi
         ;;
     MINGW*|MSYS*|CYGWIN*)
-        die "SageMath does not run on Windows itself.  Install the Windows Subsystem for Linux (WSL) and run this script in its Ubuntu window: see \"Quick install\" in the installation guide, https://github.com/simonjwood/vertexalgebras#quick-install"
+        die "SageMath does not run on Windows itself.  Install the Windows Subsystem for Linux (WSL) and run this script in its Ubuntu window: see \"Quick install\" in the installation guide, https://github.com/sage-vertex-algebras/vertexalgebras#quick-install"
         ;;
     *)
         die "this script works on Linux, macOS and Windows (WSL), not on $OS."
@@ -281,7 +281,7 @@ type the command that the end of this script shows.
 EOF
     ask "Install Miniforge in $(show_path "$CONDA_DIR")?" || {
         printf '\nNothing was installed.  The installation guide explains how to\n'
-        printf 'install SageMath yourself: https://github.com/simonjwood/vertexalgebras#installation\n'
+        printf 'install SageMath yourself: https://github.com/sage-vertex-algebras/vertexalgebras#installation\n'
         exit 1
     }
     command -v curl >/dev/null 2>&1 \
@@ -447,7 +447,7 @@ if [ "$COPY_NOTEBOOKS" = 1 ]; then
     if ! python -c 'import vertex_algebras.examples' 2>/dev/null; then
         printf '\nThis version of %s cannot copy its example notebooks (that\n' "$PACKAGE"
         printf 'came with version 0.1.0a5); they are in the folder examples of\n'
-        printf 'https://github.com/simonjwood/vertexalgebras\n'
+        printf 'https://github.com/sage-vertex-algebras/vertexalgebras\n'
     elif [ -e "$NOTEBOOKS" ]; then
         cat <<EOF
 

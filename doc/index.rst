@@ -9,16 +9,16 @@ module, generated from the docstrings, with examples for every class and
 method.
 
 **New to the package?** Start with the `example notebooks
-<https://github.com/simonjwood/vertexalgebras/tree/main/examples>`_. They
+<https://github.com/sage-vertex-algebras/vertexalgebras/tree/main/examples>`_. They
 introduce it through worked examples, in reading order, from
 ``01_getting_started`` to research examples (singular vectors in affine
 vertex algebras, the triplet algebras, Virasoro fusion at `c = 0`). The
 `index of the notebooks
-<https://github.com/simonjwood/vertexalgebras/blob/main/examples/README.md>`_
+<https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/examples/README.md>`_
 says what each one covers and which notebooks it assumes.
 
 For installation and requirements, see the `README
-<https://github.com/simonjwood/vertexalgebras#readme>`_.
+<https://github.com/sage-vertex-algebras/vertexalgebras#readme>`_.
 
 .. automodule:: vertex_algebras
    :no-members:

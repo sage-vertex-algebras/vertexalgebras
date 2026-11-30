@@ -6,7 +6,7 @@ title: "sage-vertex-algebras: vertex algebras for SageMath"
 type: software
 version: 0.1.0a5
 license: GPL-2.0-or-later
-repository-code: "https://github.com/simonjwood/vertexalgebras"
+repository-code: "https://github.com/sage-vertex-algebras/vertexalgebras"
 authors:
   - family-names: Raymond
     given-names: Christopher
