@@ -48,10 +48,12 @@ def check_case(name, make, heavy, result, fracs=(0.15r, 0.4r, 0.7r)):
     """make(tag) -> a fresh object; heavy(X) its long computation;
     result(X) -> plain data to compare after heavy(X) has finished."""
     X = make('reference')
+    heavy(X)                    # untimed: it may pay one-time costs (a
+    ref = result(X)             # garbage collection, first imports)
+    X = make('timing')
     t0 = time.perf_counter()
     heavy(X)
     tref = time.perf_counter() - t0
-    ref = result(X)
     hits, ok = 0, True
     for i, f in enumerate(fracs):
         Y = make(i)
