@@ -10,6 +10,9 @@ change.
 
 ### Added
 
+- The reference manual is online:
+  https://sage-vertex-algebras.github.io/vertexalgebras/ (linked from the
+  README and the package's PyPI page).
 - **Zhu's C_2 algebra** R_V = V/C_2(V) with its Poisson bracket
   (`V.c2_algebra()`, for conformally graded vertex algebras):
   elements, `lift`, `poisson_bracket`; bases of C_2(V) and of R_V by

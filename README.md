@@ -456,9 +456,13 @@ For more examples, see the [notebooks](https://github.com/sage-vertex-algebras/v
 ## Documentation
 
 - The docstrings, with examples: e.g. `UniversalVertexAlgebra?` in Sage.
-- The reference manual, built from them: `sphinx-build -b html doc
-  doc/_build/html` (with the package installed; `doc/requirements.txt`
-  lists what the build needs), then open `doc/_build/html/index.html`.
+- The reference manual, built from them:
+  https://sage-vertex-algebras.github.io/vertexalgebras/ (built from
+  the repository, so it may describe features newer than the latest
+  release; see the changelog). To build it
+  yourself: `sphinx-build -b html doc doc/_build/html` (with the package
+  installed; `doc/requirements.txt` lists what the build needs), then
+  open `doc/_build/html/index.html`.
 - The example notebooks in
   [`examples/`](https://github.com/sage-vertex-algebras/vertexalgebras/tree/main/examples),
   numbered in reading order from `01_getting_started.ipynb` (the index is
