@@ -8,6 +8,12 @@ change.
 
 ## [Unreleased]
 
+## [0.1.0a6] - 2026-11-30
+
+Third preview release: Zhu's C_2 algebra, faster ideals, submodules and
+induced modules, and the reference manual online. The project has moved
+to the GitHub organisation `sage-vertex-algebras`.
+
 ### Added
 
 - The reference manual is online:
@@ -97,6 +103,7 @@ mathematics is unchanged from 0.1.0a4.
 
 First public preview release.
 
-[Unreleased]: https://github.com/sage-vertex-algebras/vertexalgebras/compare/v0.1.0a5...HEAD
+[Unreleased]: https://github.com/sage-vertex-algebras/vertexalgebras/compare/v0.1.0a6...HEAD
+[0.1.0a6]: https://github.com/sage-vertex-algebras/vertexalgebras/compare/v0.1.0a5...v0.1.0a6
 [0.1.0a5]: https://github.com/sage-vertex-algebras/vertexalgebras/compare/v0.1.0a4...v0.1.0a5
 [0.1.0a4]: https://github.com/sage-vertex-algebras/vertexalgebras/releases/tag/v0.1.0a4

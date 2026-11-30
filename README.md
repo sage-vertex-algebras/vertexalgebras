@@ -2,7 +2,7 @@
 
 Vertex algebras and vertex superalgebras for [SageMath](https://www.sagemath.org).
 
-**Status:** preview release (version 0.1.0a5). The interface may still
+**Status:** preview release (version 0.1.0a6). The interface may still
 change.
 
 What's new in each version: [`CHANGELOG.md`](https://github.com/sage-vertex-algebras/vertexalgebras/blob/main/CHANGELOG.md).
