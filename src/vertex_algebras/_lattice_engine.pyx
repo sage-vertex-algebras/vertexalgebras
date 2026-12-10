@@ -56,6 +56,7 @@ cdef extern from "_lattice_engine.hpp" namespace "vae":
                                        int, PollFn) except +_raise_error nogil
         vector[size_t] cache_sizes()
         void set_offset(const vector[long] &) except +_raise_error
+        void set_first_offset(const vector[long] &, const vector[long] &, long) except +_raise_error
     LatticeEngineBase *make_lattice_engine(string, vector[vector[long]], long,
                                            unsigned long, const CoefData &) except +_raise_error
 
@@ -188,6 +189,37 @@ cdef class Engine:
             ValueError: offset of the wrong length
         """
         self.e.set_offset([int(x) for x in off])
+
+    def set_first_offset(self, off1, lam_num, long lam_den):
+        """
+        Make this an engine of an intertwining operator of type ``(M3;
+        V_{λ1+L}, V_{λ2+L})`` (with :meth:`set_offset` for ``λ2``): the
+        first vector of every product is ``e^{λ1+t}``, given by its key
+        ``(letters, t)``; ``off1`` is ``(B(x_i, λ1))_i`` (integers) and
+        ``λ1 = lam_num / lam_den`` (coordinates).  The products are those
+        of ``z^{-B(λ1, λ2)}`` times the intertwining operator (the caller
+        shifts the mode by ``B(λ1, λ2)``); the lattice part of a result is
+        ``t + s``.  Call it on a new engine, before any product.
+
+        EXAMPLES:
+
+        ``Y(e^{-α/2}, z) e^{α/2} = z^{-1/2}(|0> - z α(-1)|0>/2 + ...)`` in
+        ``V_{α/2+L}``, ``α^2 = 2`` (``t = -1``, ``s = 0``; the engine's mode
+        is shifted by ``B(α/2, α/2) = 1/2``)::
+
+            sage: from vertex_algebras._lattice_engine import Engine
+            sage: E = Engine('q', [[2]]); E.set_offset([1]); E.set_first_offset([1], [1], 2)
+            sage: eps = [((-1,), (0,), [((), 1, 1)])]
+            sage: E.nprod_el([(((), (-1,)), [((), 1, 1)])], 0, [(((), (0,)), [((), 1, 1)])], eps, 1)
+            [(((), (-1,)), [((), 1, 1)])]
+            sage: E.nprod_el([(((), (-1,)), [((), 1, 1)])], -1, [(((), (0,)), [((), 1, 1)])], eps, 1)
+            [((((0, 0),), (-1,)), [((), -1, 2)])]
+            sage: E.set_first_offset([1], [1], 0)
+            Traceback (most recent call last):
+            ...
+            ValueError: the denominator must be positive
+        """
+        self.e.set_first_offset([int(x) for x in off1], [int(x) for x in lam_num], lam_den)
 
     def intern(self, key):
         """

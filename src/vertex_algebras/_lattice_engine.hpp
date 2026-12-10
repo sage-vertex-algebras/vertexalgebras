@@ -120,6 +120,15 @@ struct LatticeEngineBase {
     // its lattice part enters (B(q, p), the zero modes B(x_i, p)).  Set it
     // before the first product (the caches assume one offset).
     virtual void set_offset(const std::vector<long> &off) = 0;
+    // Engines of an intertwining operator of type (M3; V_{λ1+L}, V_{λ2+L}):
+    // also the FIRST vector of every product is a module vector e^{λ1+t},
+    // given by t; off1 = (B(x_i, λ1))_i (integers) enters B(q, p) and E^+,
+    // the coordinates lam_num / lam_den of λ1 enter E^- (rational).  With
+    // both offsets B(q, p) is B(λ1 + t, λ2 + s) - B(λ1, λ2) (an integer):
+    // the caller shifts the mode n by B(λ1, λ2), and the lattice part of a
+    // result is t + s.  Set it before the first product.
+    virtual void set_first_offset(const std::vector<long> &off1, const std::vector<long> &lam_num,
+                                  long lam_den) = 0;
 };
 
 template <class Ring>
@@ -164,6 +173,10 @@ class LatticeEngine : public EngineCore<LatticeEngine<Ring>, Ring>, public Latti
     std::vector<std::vector<long>> B;       // Gram matrix
     std::vector<long> off;                  // B(x_i, λ) for a module V_{λ+L} (set_offset)
     bool has_off = false;
+    std::vector<long> off1;                 // B(x_i, λ1) of the first vectors (set_first_offset)
+    bool has_off1 = false;
+    std::vector<QE> lam1;                   // the coordinates of λ1 (set_first_offset)
+    bool has_lam1 = false;
     RingQ Q;
     MonoTable hmons, qtab;                  // Heisenberg monomials, lattice vectors
     CMap<uint32_t> hprod_map, hdrop_map, letter_map, full_map;
@@ -214,6 +227,8 @@ class LatticeEngine : public EngineCore<LatticeEngine<Ring>, Ring>, public Latti
         long s = form(q, p);
         if (has_off)
             for (int i = 0; i < r; i++) s += q[i] * off[i];
+        if (has_off1)
+            for (int i = 0; i < r; i++) s += off1[i] * p[i];
         return s;
     }
     void set_offset(const std::vector<long> &o) override {
@@ -222,6 +237,26 @@ class LatticeEngine : public EngineCore<LatticeEngine<Ring>, Ring>, public Latti
         has_off = false;
         for (long x : off) has_off = has_off || x != 0;
     }
+    void set_first_offset(const std::vector<long> &o1, const std::vector<long> &lam_num,
+                          long lam_den) override {
+        if ((int)o1.size() != r || (int)lam_num.size() != r)
+            throw std::invalid_argument("first offset of the wrong length");
+        if (lam_den <= 0) throw std::invalid_argument("the denominator must be positive");
+        off1 = o1;
+        has_off1 = false;
+        for (long x : off1) has_off1 = has_off1 || x != 0;
+        lam1.clear();
+        has_lam1 = false;
+        Z num, den(lam_den);
+        for (int i = 0; i < r; i++) {
+            lam1.emplace_back(Q);
+            fmpz_set_si(num.v, lam_num[(size_t)i]);
+            set_frac(lam1.back(), num.v, den.v);
+            has_lam1 = has_lam1 || lam_num[(size_t)i] != 0;
+        }
+    }
+    // B(x_j, λ1 + q) for the first vector of a product
+    long bxq1(int j, const std::vector<long> &q) const { return bxq(j, q) + (has_off1 ? off1[(size_t)j] : 0); }
     long bxq(int i, const std::vector<long> &q) const {     // B(x_i, q)
         long s = 0;
         for (int j = 0; j < r; j++) s += B[i][j] * q[j];
@@ -345,6 +380,12 @@ class LatticeEngine : public EngineCore<LatticeEngine<Ring>, Ring>, public Latti
                 return res;
             }
             std::vector<long> q = qvec(qid);
+            std::vector<QE> qc;                 // the coordinates of λ1 + q
+            for (int i = 0; i < r; i++) {
+                qc.emplace_back(Q);
+                fmpq_set_si(qc.back().p, q[i], 1);
+                if (has_lam1) fmpq_add(qc.back().p, qc.back().p, lam1[(size_t)i].p);
+            }
             Z f, one(1);
             QE c0(Q), c(Q), t(Q);
             for (long m = 1; m <= k; m++) {
@@ -354,8 +395,8 @@ class LatticeEngine : public EngineCore<LatticeEngine<Ring>, Ring>, public Latti
                 fmpz_mul_si(f.v, f.v, k);
                 set_frac(c0, one.v, f.v);
                 for (int i = 0; i < r; i++) {
-                    if (!q[i]) continue;
-                    fmpq_mul_si(c.p, c0.p, q[i]);
+                    if (Q.is_zero(qc[(size_t)i])) continue;
+                    fmpq_mul(c.p, c0.p, qc[(size_t)i].p);
                     uint32_t x = hletter(code(i, (int)m - 1));
                     for (const auto &kv : prev) {
                         Q.mul(t, c, kv.second);
@@ -374,7 +415,7 @@ class LatticeEngine : public EngineCore<LatticeEngine<Ring>, Ring>, public Latti
             check();
             std::vector<long> q = qvec(qid);
             std::vector<long> bq(r);
-            for (int j = 0; j < r; j++) bq[j] = bxq(j, q);
+            for (int j = 0; j < r; j++) bq[j] = bxq1(j, q);
             Series cur, res;
             QE one(Q);
             Q.one(one);

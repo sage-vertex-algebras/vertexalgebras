@@ -1366,6 +1366,75 @@ class VertexAlgebraModule(_ArtFromRepr, CombinatorialFreeModule):
         from .module_twists import SpectralFlowModule
         return SpectralFlowModule(self, h)
 
+    def screening_twist(self, v, W=None, intertwining_operator=None):
+        r"""
+        The screening twist of this module by the screening current ``v``,
+        a module of the vertex subalgebra ``W`` of the kernel of the
+        screening ``v_(0)``: on ``self ⊕ M_tgt`` (``M_tgt`` the target of
+        the intertwining operator), Li's ``Δ``-operator of ``v``
+        ([AM2009]_, Theorem 2.1); logarithmic when the screening is
+        nonzero.  See
+        :class:`~vertex_algebras.module_twists.ScreeningTwistedModule`.
+
+        INPUT:
+
+        - ``v`` -- a primary vector of weight 1 of a module ``M_scr`` over
+          the vertex algebra ``V`` of ``self``
+        - ``W`` -- (default: ``V``) a vertex subalgebra of ``V`` whose
+          generators ``v_(0)`` kills
+        - ``intertwining_operator`` -- (default: ``V.intertwining_operator(
+          M_scr, self)``) an intertwining operator of type ``(M_tgt; M_scr,
+          self)`` with integral powers of ``z``
+
+        EXAMPLES:
+
+        The Virasoro algebra at ``c = -2`` in ``V_{2Z}`` acts on ``V_{1+2Z}
+        ⊕ V_{2Z}`` with a Jordan block of ``L_0`` at weight 0::
+
+            sage: import vertex_algebras as va
+            sage: J = va.Lattice(QQ, matrix([[4]])).J(0)
+            sage: V = va.Lattice(QQ, matrix([[4]]), conformal_vector=J.no(J)/8 + J.derivative()/4)
+            sage: Vir = V.subalgebra([V.conformal_vector()], conformal_vector='ambient')
+            sage: Mh = V.simple_module([1/2]); P = Mh.screening_twist(Mh.monomial(((), (-1/2,))), Vir)
+            sage: [Vir.gen(0).nproduct(u, 1) for u in P.weight_space(0).basis()]
+            [[1] |0>, 0]
+        """
+        from .module_twists import ScreeningTwistedModule
+        return ScreeningTwistedModule(self, v, W, intertwining_operator)
+
+    def double_screening_twist(self, v1, v2, W=None, nu=None):
+        r"""
+        The double screening twist of this module by the screening currents
+        ``v1`` and ``v2`` ([AM2012]_, Theorem 6.4): a module of the vertex
+        subalgebra ``W`` of the kernel of both screenings on four sectors,
+        with Jordan blocks of ``L_0`` of rank up to 3.  See
+        :class:`~vertex_algebras.module_twists.DoubleScreeningTwistedModule`.
+
+        INPUT:
+
+        - ``v1``, ``v2`` -- even primary vectors of weight 1 of modules over
+          the vertex algebra ``V`` of ``self``, with intertwining operators
+          ``V.intertwining_operator`` with integral powers of ``z``
+        - ``W`` -- (default: ``V``) a vertex subalgebra of ``V`` whose
+          generators ``v1_(0)`` and ``v2_(0)`` kill
+        - ``nu`` -- (default: determined by the conformal vector) the
+          coefficient ``ν`` of the field ``H(z)``
+
+        EXAMPLES::
+
+            sage: import vertex_algebras as va
+            sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
+            sage: V = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
+            sage: Vir = V.subalgebra([V.conformal_vector()], conformal_vector='ambient')
+            sage: v1 = V.simple_module([-1/3]).monomial(((), (-1/3,)))
+            sage: v2 = V.simple_module([1/2]).monomial(((), (1/2,)))
+            sage: P = V.simple_module([0]).double_screening_twist(v1, v2, Vir)
+            sage: [P.weight_space(d).dimension() for d in range(4)]
+            [2, 4, 8, 12]
+        """
+        from .module_twists import DoubleScreeningTwistedModule
+        return DoubleScreeningTwistedModule(self, v1, v2, W, nu)
+
     def quantum_hamiltonian_reduction(self, f, x=None, reduction='+', names=None):
         r"""
         The quantum Hamiltonian reduction ``H(M)`` of this module, a module

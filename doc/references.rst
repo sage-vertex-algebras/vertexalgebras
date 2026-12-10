@@ -6,6 +6,14 @@ References
 
 The docstrings of the library cite the works below as ``[KEY]_``.
 
+.. [AM2009] \D. Adamović, A. Milas, *Lattice construction of logarithmic
+   modules for certain vertex algebras*, Selecta Math. (N.S.) 15 (2009),
+   535--561, :arxiv:`0902.3417`, :doi:`10.1007/s00029-009-0009-z`.
+
+.. [AM2012] \D. Adamović, A. Milas, *An explicit realization of logarithmic
+   modules for the vertex operator algebra* `W_{p,p'}`, J. Math. Phys. 53
+   (2012), 073511, :arxiv:`1202.6667`, :doi:`10.1063/1.4736424`.
+
 .. [Ara2005] \T. Arakawa, *Representation theory of superconformal algebras
    and the Kac-Roan-Wakimoto conjecture*, Duke Math. J. 130 (2005),
    435--478, :arxiv:`math-ph/0405015`, :doi:`10.1215/S0012-7094-05-13032-0`.
@@ -66,6 +74,10 @@ The docstrings of the library cite the works below as ``[KEY]_``.
    general augmented minimal models*, J. Phys. A 39 (2006), 15245--15286,
    :arxiv:`hep-th/0604097`, :doi:`10.1088/0305-4470/39/49/012`.
 
+.. [FHL1993] \I. B. Frenkel, Y.-Z. Huang, J. Lepowsky, *On axiomatic
+   approaches to vertex operator algebras and modules*, Mem. Amer. Math.
+   Soc. 104 (1993), no. 494, :doi:`10.1090/memo/0494`.
+
 .. [FP1985] \U. Fincke, M. Pohst, *Improved methods for calculating
    vectors of short length in a lattice, including a complexity
    analysis*, Math. Comp. 44 (1985), 463--471,
@@ -85,6 +97,13 @@ The docstrings of the library cite the works below as ``[KEY]_``.
 .. [He2017] \X. He, *Higher level Zhu algebras are subquotients of
    universal enveloping algebras*, J. Algebra 491 (2017), 265--279,
    :arxiv:`1712.05671`, :doi:`10.1016/j.jalgebra.2017.08.014`.
+
+.. [HLZ2014] \Y.-Z. Huang, J. Lepowsky, L. Zhang, *Logarithmic tensor
+   category theory for generalized modules for a conformal vertex algebra,
+   I: Introduction and strongly graded algebras and their generalized
+   modules*, in: Conformal Field Theories and Tensor Categories, Math.
+   Lect. Peking Univ., Springer (2014), 169--248, :arxiv:`1012.4193`,
+   :doi:`10.1007/978-3-642-39383-9_5`.
 
 .. [Kac1977] \V. G. Kac, *Lie superalgebras*, Adv. Math. 26 (1977), 8--96,
    :doi:`10.1016/0001-8708(77)90017-2`.
@@ -150,6 +169,12 @@ The docstrings of the library cite the works below as ``[KEY]_``.
 .. [Nah1994] \W. Nahm, *Quasi-rational fusion products*, Internat. J.
    Modern Phys. B 8 (1994), 3693--3702, :arxiv:`hep-th/9402039`,
    :doi:`10.1142/S0217979294001597`.
+
+.. [NT2011] \K. Nagatomo, A. Tsuchiya, *The triplet vertex operator
+   algebra W(p) and the restricted quantum group* `\bar{U}_q(sl_2)` *at*
+   `q = e^{\pi i/p}`, in: Exploring New Structures and Natural
+   Constructions in Mathematical Physics, Adv. Stud. Pure Math. 61 (2011),
+   1--49, :arxiv:`0902.4607`, :doi:`10.2969/aspm/06110001`.
 
 .. [Thi1991] \K. Thielemans, *A Mathematica package for computing operator
    product expansions*, Internat. J. Modern Phys. C 2 (1991), 787--798,

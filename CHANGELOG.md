@@ -8,6 +8,30 @@ change.
 
 ## [Unreleased]
 
+### Added
+
+- **Intertwining operators** (`vertex_algebras.intertwining_operator`):
+  a base class for intertwining operators of type (M3; M1 M2) with their
+  products `nproduct` and `ope` (modes in a coset of the integers), the
+  transpose, and category checks of the Jacobi identity; the module action
+  as an intertwining operator; intertwining operators of lattice modules
+  (`V.intertwining_operator(M1, M2)` for lattice vertex algebras, also
+  for rational inner products of the cosets; products by the C++ lattice
+  engine).
+- **Screening twists** (`M.screening_twist(v, W)`, Adamović–Milas): a
+  module of a subalgebra W in the kernel of a screening operator on
+  M ⊕ M', with the action deformed by Li's Δ-operator of the screening
+  current v. L_0 is in general not diagonalisable: for example the
+  projective cover of the vacuum module of the triplet algebra W(2),
+  and logarithmic modules of the triplet algebras W(p) and W(p, p').
+  `M.double_screening_twist(v1, v2, W)` deforms by two screenings
+  (Adamović–Milas' modules with Jordan blocks of L_0 of rank 3; for the
+  c = 0 triplet algebra W(2, 3) modules with the composition factors
+  and socles of the projective covers P(1) and P(5)). The deformed action is computed with the Jacobi identity of
+  the intertwining operators, without forming the deformed states, so
+  large states (such as the composites of W(2, 3)'s weight-15 fields)
+  act quickly.
+
 ## [0.1.0a6] - 2026-11-30
 
 Third preview release: Zhu's C_2 algebra, faster ideals, submodules and

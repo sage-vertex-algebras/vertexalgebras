@@ -87,6 +87,7 @@ Modules
    reference/vertex_algebra_submodule
    reference/quotient_induced_module
    reference/module_twists
+   reference/intertwining_operator
    reference/vertex_algebra_module_morphism
    reference/vertex_algebra_module_ext
    reference/fusion_product

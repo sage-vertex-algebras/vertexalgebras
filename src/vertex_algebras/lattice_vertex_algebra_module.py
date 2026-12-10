@@ -62,6 +62,7 @@ from sage.rings.integer_ring import ZZ
 from sage.rings.rational_field import QQ
 
 from .lattice_vertex_algebra import _degree, _is_int_like, _letter_key
+from .intertwining_operator import IntertwiningOperator
 from .vertex_algebra_module import VertexAlgebraModule
 
 
@@ -1069,3 +1070,347 @@ class LatticeVertexAlgebraModule(VertexAlgebraModule):
             e^(-1/2)
         """
         return self.highest_weight_vector()
+
+
+class LatticeIntertwiningOperator(IntertwiningOperator):
+    r"""
+    The intertwining operator of type ``(V_{λ1+λ2+L}; V_{λ1+L} V_{λ2+L})``
+    among simple modules of a lattice vertex algebra ``V = V_L``
+    (``V.intertwining_operator(M1, M2)``): the restriction of the vertex
+    operators of the generalized vertex algebra ``V_{L°}`` (Dong–Lepowsky
+    [DL1993]_),
+
+    ``Y(e^q, z) e^p = η(q, p) z^{B(q,p)} E^-(q, z) E^+(q, z) e^{q+p}``,
+
+    with the letter series of ``V`` for the Heisenberg descendants (the
+    lattice part ``q`` of the first vector may lie in ``L°``).  The modes
+    lie in ``-B(λ1, λ2) + ZZ``.  The space of such operators is one
+    dimensional; the normalisation ``η(q, p) = ε(s, t) (-1)^{B(λ1, t)}``,
+    ``s = q - λ1``, ``t = p - λ2`` (the canonical representatives ``λ_i``
+    of the modules), restricts to the action of ``V`` for ``λ1 = 0``.
+
+    INPUT:
+
+    - ``M1``, ``M2`` -- simple modules ``V_{λ1+L}``, ``V_{λ2+L}`` of ``V``
+    - ``M3`` -- (default: ``V_{λ1+λ2+L}``) the target, a simple module of
+      that coset (else ``ValueError``: the space of operators is zero)
+
+    EXAMPLES:
+
+    Screenings of the triplet algebra ``W(2)`` (``L = Zα``, ``α^2 = 4``,
+    coordinates in the basis ``α``): ``e^{-α/2}`` intertwines ``V_{α/2+L}``
+    and ``V_L``, with integral powers; ``e^{-α/2}_(0) e^{α/2}`` is the
+    vacuum (``e^0`` prints as ``|0>``)::
+
+        sage: import vertex_algebras as va
+        sage: J = va.Lattice(QQ, matrix([[4]])).J(0)
+        sage: V = va.Lattice(QQ, matrix([[4]]), conformal_vector=J.no(J)/8 - J.derivative()/4)
+        sage: Mh = V.simple_module([1/2]); Y = V.intertwining_operator(Mh, Mh); Y.offset()
+        0
+        sage: Y.nproduct(Mh.monomial(((), (-1/2,))), Mh.monomial(((), (1/2,))), 0)
+        |0>
+        sage: TestSuite(Y).run()
+
+    Rational powers: ``V_{1/6+L}`` of ``Z√6`` with itself (``B(λ, λ) =
+    1/6``)::
+
+        sage: J6 = va.Lattice(QQ, matrix([[6]])).J(0)
+        sage: V6 = va.Lattice(QQ, matrix([[6]]), conformal_vector=J6.no(J6)/12)
+        sage: M = V6.simple_module([1/6]); Y6 = V6.intertwining_operator(M, M)
+        sage: Y6.offset(), Y6.modules()[2] is V6.simple_module([1/3])
+        (5/6, True)
+        sage: e = M.monomial(((), (1/6,))); Y6.ope(e, e)
+        []
+        sage: Y6.nproduct(e, e, -7/6)
+        e^(1/3)
+        sage: TestSuite(Y6).run()
+
+    TESTS:
+
+    The Jacobi identity (``TestSuite``) for all pairs of simple modules of
+    an even, an odd, an indefinite and a rank-2 lattice; ``λ1 = 0`` is the
+    action of ``V``::
+
+        sage: def lat(B, bg=None):
+        ....:     L0 = va.Lattice(QQ, matrix(B)); Js = L0.heisenberg_currents(); n = len(Js)
+        ....:     Bi = matrix(QQ, B).inverse()
+        ....:     T = sum(Bi[i, j] * Js[i].no(Js[j]) for i in range(n) for j in range(n)) / 2
+        ....:     if bg:
+        ....:         T += sum(a * J for a, J in zip(bg, Js)).derivative()
+        ....:     return va.Lattice(QQ, matrix(B), conformal_vector=T)
+        sage: for W in [lat([[2]], [1/2]), lat([[3]]), lat([[1, 0], [0, 3]]), lat([[2, -1], [-1, 2]])]:  # long time
+        ....:     Ms = W.simple_modules()
+        ....:     for M1 in Ms:
+        ....:         for M2 in Ms:
+        ....:             TestSuite(W.intertwining_operator(M1, M2)).run()
+        sage: W = lat([[2, -1], [-1, 2]]); M0, M = W.simple_module([0, 0]), W.simple_modules()[1]
+        sage: Y = W.intertwining_operator(M0, M)
+        sage: def as_M0(a):
+        ....:     return M0._from_dict({(k[0], tuple(QQ(x) for x in k[1])): c for k, c in a.monomial_coefficients().items()})
+        sage: h = M._weight_key(M.highest_weight_vector().leading_support())
+        sage: keys = [k for w in (0, 1) for k in M.weight_space(h + w).basis_keys()]; h, len(keys)
+        (1/3, 12)
+        sage: all(Y.nproduct(as_M0(a), M.monomial(k), n) == a.nproduct(M.monomial(k), n)
+        ....:     for a in [W.e([1, 0]), W.e([0, -1]), W.J(0), W.e([1, 1]).nproduct(W.J(1), -2)]
+        ....:     for k in keys for n in range(-3, 2))
+        True
+        sage: W.intertwining_operator(M, M, W.simple_module([0, 0]))
+        Traceback (most recent call last):
+        ...
+        ValueError: the target must be the module of the coset lambda1 + lambda2 + L
+    """
+
+    @staticmethod
+    def __classcall_private__(cls, M1, M2, M3=None):
+        r"""
+        Normalise: ``M3`` defaults to ``V_{λ1+λ2+L}``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[2]])); M = V.simple_module([1/2])
+            sage: V.intertwining_operator(M, M) is V.intertwining_operator(M, M, V.simple_module([0]))
+            True
+            sage: loads(dumps(V.intertwining_operator(M, M))) is V.intertwining_operator(M, M)
+            True
+        """
+        V = M1.vertex_algebra()
+        for M in (M1, M2) + ((M3,) if M3 is not None else ()):
+            if not isinstance(M, LatticeVertexAlgebraModule) or M.vertex_algebra() is not V:
+                raise ValueError('{} is not a module over {}'.format(M, V))
+        lam = tuple(a + b for a, b in zip(M1._lam, M2._lam))
+        if M3 is None:
+            M3 = V.simple_module(lam)
+        elif _canonical_coset(V, lam) != M3._lam:
+            raise ValueError('the target must be the module of the coset lambda1 + lambda2 + L')
+        return super().__classcall__(cls, M1, M2, M3)
+
+    def __init__(self, M1, M2, M3):
+        r"""
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[2]])); M = V.simple_module([1/2])
+            sage: V.intertwining_operator(M, M)._shift3
+            (1,)
+        """
+        IntertwiningOperator.__init__(self, M1, M2, M3)
+        V = self._V
+        self._lam1, self._lam2 = M1._lam, M2._lam
+        # λ1 + λ2 = λ3 + shift3 (shift3 in L)
+        self._shift3 = tuple(ZZ(a + b - c) for a, b, c in zip(M1._lam, M2._lam, M3._lam))
+        B12 = V._form(M1._lam, M2._lam)
+        self._r = QQ(-B12) - QQ(-B12).floor()
+        self._ls_cache = {}
+
+    def _offset(self):
+        r"""
+        ``-B(λ1, λ2)`` modulo ``ZZ``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[4]])); M = V.simple_module([1/4])
+            sage: V.intertwining_operator(M, M)._offset(), V.intertwining_operator(M, V.simple_module([3/4]))._offset()
+            (3/4, 1/4)
+        """
+        return self._r
+
+    def _eta(self, q, p):
+        r"""
+        The normalisation ``η(q, p) = ε(s, t) (-1)^{B(λ1, t)}``, ``s = q -
+        λ1``, ``t = p - λ2``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[2, -1], [-1, 2]])); M = V.simple_modules()[1]
+            sage: Y = V.intertwining_operator(M, M); l = M._lam
+            sage: Y._eta(l, l)
+            1
+        """
+        V = self._V
+        s = tuple(ZZ(a - b) for a, b in zip(q, self._lam1))
+        t = tuple(ZZ(a - b) for a, b in zip(p, self._lam2))
+        st = tuple(a + b for a, b in zip(s, t))
+        e = V._eps(s, t) * V._eps(st, self._shift3)
+        return -e if ZZ(V._form(self._lam1, t)) % 2 else e
+
+    def _nmax_key(self, w, u):
+        r"""
+        ``d_w + d_u - 1 - B(q, p)`` (``d`` the letter degree).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[4]])); M = V.simple_module([1/4])
+            sage: V.intertwining_operator(M, M)._nmax_key(((), (1/4,)), ((), (1/4,)))
+            -5/4
+        """
+        return _degree(w[0]) + _degree(u[0]) - 1 - QQ(self._V._form(w[1], u[1]))
+
+    def _product_key(self, w, n, u):
+        r"""
+        ``w_(n) u`` for basis keys: by the C++ engine (one thread; see
+        :meth:`_engine_product`), else by :meth:`_product_key_py`.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[4]])); M = V.simple_module([1/4])
+            sage: V.intertwining_operator(M, M)._product_key(((), (1/4,)), -5/4, ((), (1/4,)))
+            {((), (1/2,)): 1}
+        """
+        r = self._engine_product({w: self._V.base_ring().one()}, n, {u: self._V.base_ring().one()}, 1)
+        return self._product_key_py(w, n, u) if r is None else r
+
+    def _product_key_py(self, w, n, u):
+        r"""
+        ``w_(n) u`` in Python: the letter series of ``V`` and ``E^-`` (``n +
+        B(q, p)`` integral; computed with ``B`` replaced by 0 and ``n`` by
+        ``n + B(q, p)``).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[4]])); M = V.simple_module([1/4])
+            sage: V.intertwining_operator(M, M)._product_key_py(((), (1/4,)), -5/4, ((), (1/4,)))
+            {((), (1/2,)): 1}
+        """
+        V = self._V
+        q, p = w[1], u[1]
+        m = n + QQ(V._form(q, p))
+        if m not in ZZ:
+            raise ValueError('the mode {} is not in the coset of the pair'.format(n))
+        m = int(m)
+        W = V._letter_series_py(w, u, -m - 1, self._ls_cache)
+        if not W:
+            return {}
+        return V._eminus_py(q, p, W, m, 0, self._eta(q, p))
+
+    def _engine(self):
+        r"""
+        The C++ lattice engine of this operator, or ``None``: a new engine
+        of ``V``'s kind whose first and second vectors are the module
+        vectors ``e^{λ1+t}`` and ``e^{λ2+s}`` (offsets ``B(x_i, λ1)``,
+        ``B(x_i, λ2)`` and the coordinates of ``λ1``); ``None`` when ``V``
+        has no engine.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[4]])); M = V.simple_module([1/4])
+            sage: Y = V.intertwining_operator(M, M); E = Y._engine()
+            sage: E is None or E is Y._engine()
+            True
+            sage: Vp = va.Lattice(QQ, matrix([[4]]), implementation='python')
+            sage: Mp = Vp.simple_module([1/4]); Vp.intertwining_operator(Mp, Mp)._engine() is None
+            True
+        """
+        E = self.__dict__.get('_engine_cache')
+        if E is None and not self.__dict__.get('_no_engine', False):
+            V = self._V
+            E = V._build_engine() if V._engine() is not None else None
+            if E is None:
+                self._no_engine = True
+            else:
+                B, r = V._B, V.rank()
+                off = lambda lam: [int(sum(B[i][j] * lam[j] for j in range(r))) for i in range(r)]
+                den = lcm([QQ(x).denominator() for x in self._lam1])
+                E._E.set_offset(off(self._lam2))
+                E._E.set_first_offset(off(self._lam1), [int(QQ(x) * den) for x in self._lam1], int(den))
+                self._engine_cache = E
+        return E
+
+    _BATCH_MIN = 256
+
+    def _product_raw(self, dw, n, du):
+        r"""
+        ``w_(n) u`` for raw dicts: at most ``_BATCH_MIN`` pairs of keys key
+        by key (cached, :meth:`_product_key`), more in one threaded call of
+        the C++ engine (:meth:`_engine_product`), if it can.
+
+        TESTS:
+
+        The engine against the Python kernel, also with two threads (the
+        same results), for ``A_2`` and ``Z√12`` modules (the screenings of
+        ``W_{3,2}``)::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.intertwining_operator import IntertwiningOperator
+            sage: from vertex_algebras.vertex_algebra import VertexAlgebraParallelism
+            sage: def check(Y, ws, us, ns):
+            ....:     out = []
+            ....:     for w in ws:
+            ....:         for n in ns:
+            ....:             du = {u: QQ(i + 1) for i, u in enumerate(us)}
+            ....:             r = Y._engine_product({w: QQ(1)}, n, du, Y._V._nthreads())
+            ....:             py = {}
+            ....:             for i, u in enumerate(us):
+            ....:                 for k, c in Y._product_key_py(w, n, u).items():
+            ....:                     py[k] = py.get(k, 0) + (i + 1) * c
+            ....:             py = {k: c for k, c in py.items() if c}
+            ....:             assert r is None or r == py, (w, n)
+            ....:             assert Y._product_raw({w: QQ(1)}, n, du) == py, (w, n)
+            ....:             out.append(py if r is None else r)
+            ....:     return out
+            sage: A2 = va.Lattice(QQ, matrix([[2, 1], [1, 2]]))
+            sage: A2 = A2.with_conformal_vector(sum(A2.J(i).no(A2.J(i)) for i in range(2))/3 - A2.J(0).no(A2.J(1))/3)
+            sage: M = A2.simple_module([1/3, 1/3]); N = A2.simple_module([2/3, 2/3])
+            sage: Y = A2.intertwining_operator(M, N); o = Y.offset()
+            sage: ks = lambda X: [k for h in range(3) for k in X.weight_space(X._lowest_weight() + h).basis_keys()]
+            sage: res = check(Y, ks(M), ks(N), [o + k for k in range(-3, 3)])
+            sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
+            sage: L = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
+            sage: Mb, Mg = L.simple_module([-1/3]), L.simple_module([1/2])
+            sage: Yg = L.intertwining_operator(Mg, Mb)
+            sage: res2 = check(Yg, ks(Mg), ks(Mb), [Yg.offset() + k for k in range(-3, 4)])
+            sage: VertexAlgebraParallelism().set(2)
+            sage: Y.clear_caches(); check(Y, ks(M), ks(N), [o + k for k in range(-3, 3)]) == res
+            True
+            sage: VertexAlgebraParallelism().reset()
+        """
+        if len(dw) * len(du) <= self._BATCH_MIN:
+            return IntertwiningOperator._product_raw(self, dw, n, du)
+        r = self._engine_product(dw, n, du, self._V._nthreads())
+        return IntertwiningOperator._product_raw(self, dw, n, du) if r is None else r
+
+    def _engine_product(self, dw, n, du, nthreads):
+        r"""
+        ``w_(n) u`` for raw dicts by one call of the C++ engine
+        (:meth:`_engine`; the cocycle values ``η(q, p)`` from Python), or
+        ``None`` (no engine, a coefficient or cocycle value the engine
+        cannot hold).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Lattice(QQ, matrix([[4]])); M = V.simple_module([1/4])
+            sage: Y = V.intertwining_operator(M, M); w = ((), (1/4,))
+            sage: r = Y._engine_product({w: 1}, -5/4, {w: 1}, 1); r is None or r == {((), (1/2,)): 1}
+            True
+        """
+        E = self._engine()
+        if E is None:
+            return None
+        if not dw or not du:
+            return {}
+        V = self._V
+        m = QQ(n) + QQ(V._form(self._lam1, self._lam2))
+        if m not in ZZ:
+            return None
+        sh = lambda p, lam: tuple(ZZ(a - b) for a, b in zip(p, lam))
+        A = {(k[0], sh(k[1], self._lam1)): c for k, c in dw.items()}
+        Bd = {(k[0], sh(k[1], self._lam2)): c for k, c in du.items()}
+        lifted = E._lift_all(A, Bd)
+        if lifted is None:
+            return None
+        qs = {sh(k[1], self._lam1): k[1] for k in dw}
+        ps = {sh(k[1], self._lam2): k[1] for k in du}
+        try:
+            eps = [(t, s, E._lift_scalar(self._eta(q, p))) for t, q in qs.items() for s, p in ps.items()]
+        except (ValueError, ArithmeticError, TypeError, AttributeError):
+            return None
+        base = tuple(a + b for a, b in zip(self._lam1, self._lam2))
+        out = E._el_down(E._E.nprod_el(lifted[0], int(m), lifted[1], eps, nthreads))
+        return {(k[0], tuple(a + c for a, c in zip(base, k[1]))): c for k, c in out.items() if c}

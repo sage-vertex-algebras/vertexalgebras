@@ -1553,6 +1553,37 @@ class LatticeVertexAlgebra(VertexAlgebra):
         from .lattice_vertex_algebra_module import _dual_lattice_cosets
         return [self.simple_module(lam) for lam in _dual_lattice_cosets(self)]
 
+    def intertwining_operator(self, M1, M2, M3=None):
+        r"""
+        The intertwining operator of type ``(M3; M1 M2)`` among simple
+        modules ``M1 = V_{λ1+L}``, ``M2 = V_{λ2+L}``, ``M3 = V_{λ1+λ2+L}``
+        (unique up to a scalar).
+
+        INPUT:
+
+        - ``M1``, ``M2`` -- simple modules of ``self``
+        - ``M3`` -- (default: the module of the coset ``λ1 + λ2 + L``) the
+          target
+
+        OUTPUT:
+
+        A :class:`lattice_vertex_algebra_module.LatticeIntertwiningOperator`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras.lattice_vertex_algebra import LatticeVertexAlgebra
+            sage: L = LatticeVertexAlgebra(QQ, matrix([[2]])); M = L.simple_module([1/2])
+            sage: Y = L.intertwining_operator(M, M); Y.offset()
+            1/2
+            sage: Y.nproduct(M.monomial(((), (1/2,))), M.monomial(((), (1/2,))), -3/2)
+            e^(1)
+        """
+        from .lattice_vertex_algebra_module import LatticeIntertwiningOperator
+        for M in (M1, M2, M3):
+            if M is not None and getattr(M, 'vertex_algebra', lambda: None)() is not self:
+                raise ValueError('{} is not a module over {}'.format(M, self))
+        return LatticeIntertwiningOperator(M1, M2, M3)
+
     def J(self, i):
         """
         The Heisenberg current ``J_i`` in the direction ``x_i``.
