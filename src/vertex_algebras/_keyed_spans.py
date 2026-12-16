@@ -965,6 +965,15 @@ class _Block:
             ....:     assert B.insert(t, 'x') == C.insert(t, 'x') and B._rows == C._rows
             ....:     assert not fB[50] and all(c.parent() is K for r, _ in B._rows.values() for c in r.values())
 
+        Over ``GF(p)`` the ranks of the keys are set again only when a batch
+        brings new keys (the same rows as one batch with all vectors)::
+
+            sage: K = GF(101); A, B = _Block(K, key_order=lambda k: -k), _Block(K, key_order=lambda k: -k)
+            sage: vecs = [{i % 30: K(1), (7 * i) % 30: K(i)} for i in range(160)]
+            sage: _ = A.insert_many(vecs[:80]); _ = A.insert_many(vecs[80:]); _ = B.insert_many(vecs)
+            sage: A.rows() == B.rows() and A.labels() == B.labels()
+            True
+
         With two threads (each batch reduced in parallel by the rows of its
         start): the same flags, rows and labels, over ``QQ`` and ``GF(p)``::
 
@@ -984,16 +993,14 @@ class _Block:
         prime = None if R is QQ else _prime_field_modulus(R)
         if mod is None or self._key_order is None or (R is not QQ and prime is None):
             return None
-        if keys is None:                 # GF(p): the keys of the rows and the batch
-            if self._qstate is not None:
-                keyof = self._qstate['keyof']
-                keys = {keyof[i] for i in self._qstate['E'].keys()}
-            else:
-                keys = set()
-                for row, _ in self._rows_d.values():
-                    keys.update(row)
+        ncols = None if keys is None else len(keys)
+        if keys is None:                 # GF(p): the keys of the batch (and of the rows below)
+            keys = set()
             for v in vecs:
                 keys.update(v)
+            if self._qstate is None:
+                for row, _ in self._rows_d.values():
+                    keys.update(row)
         q = self._qstate
         if q is None:
             # the C++ state, kept between batches (until _rows is read):
@@ -1006,14 +1013,20 @@ class _Block:
             load = False
             q.pop('view', None)          # the rows change
         E, ids, keyof = q['E'], q['ids'], q['keyof']
+        new = False
         for k in keys:
             if k not in ids:
                 ids[k] = len(keyof)
                 keyof.append(k)
+                new = True
         # pivot = the key of largest rank = the largest in the key order
-        # (the pivots of existing rows stay the largest keys of their rows)
-        order = sorted(keys, key=self._key_order)
-        E.set_ranks((ids[k], r) for r, k in enumerate(order))
+        # (the pivots of existing rows stay the largest keys of their rows).
+        # The ranks of all keys ever met (a superset of those of the rows
+        # and the batch: the same order among them), set again only when
+        # the batch brings new keys
+        if new or load:
+            order = sorted(keyof, key=self._key_order)
+            E.set_ranks((ids[k], r) for r, k in enumerate(order))
 
         if prime is None:
             def conv(d, idmap):
@@ -1050,7 +1063,8 @@ class _Block:
 
         from .vertex_algebra import _nproc
         nthreads = _nproc()
-        ncols = len(keys)
+        if ncols is None:
+            ncols = len(keys)
         if prime is None:
             checks = [i for i in range(len(vecs)) if i % FILL_CHECK == 0 or i in (4, 8)]
         else:                       # no dense backend over GF(p): no fill checks
