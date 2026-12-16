@@ -40,6 +40,17 @@ change.
   every submodule of N meets it). Ranks are exact over the rationals, mod
   a prime (`modulus=p`), or mod several primes with the zero certified
   exactly over the rationals (`certify=True`).
+- **Invariant bilinear forms** (`vertex_algebras.module_invariant_forms`):
+  `M.invariant_forms_up_to(depth)` computes the bilinear forms on the
+  weight spaces of M up to the lowest weight plus `depth` that satisfy the
+  invariance relation of the contragredient module (Frenkel–Huang–Lepowsky)
+  for the generators of the vertex algebra; generators need not be
+  quasi-primary, and L_0 may have Jordan blocks. A module map M -> M' gives
+  such a form, so the dimension bounds dim Hom(M, M') when M is generated
+  in the window, and the ranks per weight show whether a form is
+  nondegenerate (e.g. to show that a module is self-contragredient). Ranks
+  exact over the rationals or mod a prime (`modulus=p`, still an upper
+  bound).
 
 ### Changed
 

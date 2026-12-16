@@ -38,6 +38,7 @@ py.install_sources(
   'vertex_algebra_module_morphism.py',
   'vertex_algebra_module_ext.py',
   'module_ext_by_definition.py',
+  'module_invariant_forms.py',
   'module_twists.py',
   'intertwining_operator.py',
   'zhu_algebra_module.py',

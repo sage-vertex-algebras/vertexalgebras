@@ -1290,6 +1290,40 @@ class VertexAlgebraModule(_ArtFromRepr, CombinatorialFreeModule):
             return Ext1ByDefinitionUpTo(self, other, depth, **options)
         raise ValueError("unknown algorithm {!r} (use 'cover' or 'definition')".format(algorithm))
 
+    def invariant_forms_up_to(self, depth, modulus=None, verbose=False):
+        r"""
+        The invariant bilinear forms on this module (module maps into the
+        contragredient module; the vertex algebra needs a conformal vector),
+        in the window of weights up to the lowest
+        weight plus ``depth``: see
+        :mod:`~vertex_algebras.module_invariant_forms`.
+
+        INPUT:
+
+        - ``depth`` -- a nonnegative integer
+        - ``modulus`` -- (default: ``None``) a prime: ranks modulo it (the
+          dimension is then an upper bound for the one over `\QQ`)
+        - ``verbose`` -- (default: ``False``) print progress
+
+        OUTPUT:
+
+        A :class:`~vertex_algebras.module_invariant_forms.InvariantFormsUpTo`.
+
+        EXAMPLES:
+
+        The vacuum Verma module of the Virasoro algebra: one form, zero on
+        the singular vector ``L_{-1}|0>``::
+
+            sage: import vertex_algebras as va
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); M = V.verma_module(0)
+            sage: F = M.invariant_forms_up_to(2); F
+            Invariant bilinear forms on Verma module ... in weights <= 2: dimension 1
+            sage: F.ranks(F.basis()[0]), F.weight_space_dimensions()
+            ([1, 0, 1], [1, 1, 2])
+        """
+        from .module_invariant_forms import InvariantFormsUpTo
+        return InvariantFormsUpTo(self, depth, modulus=modulus, verbose=verbose)
+
     def fusion_product(self, other):
         r"""
         The fusion (vertex tensor) product ``self ⊠ other`` (modules over

@@ -91,6 +91,7 @@ Modules
    reference/vertex_algebra_module_morphism
    reference/vertex_algebra_module_ext
    reference/module_ext_by_definition
+   reference/module_invariant_forms
    reference/fusion_product
 
 The example notebooks
