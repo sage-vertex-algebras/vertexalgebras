@@ -31,6 +31,22 @@ change.
   the intertwining operators, without forming the deformed states, so
   large states (such as the composites of W(2, 3)'s weight-15 fields)
   act quickly.
+- **Ext^1 from the definition** (`vertex_algebras.module_ext_by_definition`):
+  `M.ext1_up_to(N, depth, algorithm='definition')` computes extensions as
+  cocycles modulo coboundaries in a window of weights, from a presentation
+  of the vertex algebra by strong generators, with no projective cover or
+  Zhu algebra. It gives an upper bound for the dimension, so a computed 0
+  proves that every extension splits (when M is generated in the window and
+  every submodule of N meets it). Ranks are exact over the rationals, mod
+  a prime (`modulus=p`), or mod several primes with the zero certified
+  exactly over the rationals (`certify=True`).
+
+### Changed
+
+- `M.ext1_up_to(N, depth, cover)`: the cover is now optional, and
+  `algorithm=` chooses between `'cover'` (the projective cover, as before)
+  and `'definition'`. Without `algorithm`, a given cover selects `'cover'`.
+  Existing calls are unchanged.
 
 ## [0.1.0a6] - 2026-11-30
 

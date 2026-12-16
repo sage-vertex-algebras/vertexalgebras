@@ -1197,25 +1197,44 @@ class VertexAlgebraModule(_ArtFromRepr, CombinatorialFreeModule):
         subs, layers = socle_series(self, depth, simples)
         return (subs, layers) if submodules else layers
 
-    def ext1_up_to(self, other, depth, cover):
+    def ext1_up_to(self, other, depth, cover=None, algorithm=None, **options):
         r"""
-        ``Ext^1(self, other)`` up to ``depth``, from a projective cover ``cover:
-        P_0 -> self`` (onto; from :meth:`projective_cover`, or ``P_0``
-        projective by the user's claim; a cover that is not projective gives
-        the extensions whose top splits); see
-        :mod:`vertex_algebras.vertex_algebra_module_ext`.
+        ``Ext^1(self, other)`` up to ``depth``, by one of two algorithms:
+
+        - ``'cover'``: from a projective cover ``cover: P_0 -> self`` (onto;
+          from :meth:`projective_cover`, or ``P_0`` projective by the user's
+          claim; a cover that is not projective gives the extensions whose
+          top splits); see :mod:`vertex_algebras.vertex_algebra_module_ext`;
+        - ``'definition'``: extensions as cocycles modulo coboundaries in a
+          window of weights, from a presentation of the vertex algebra by
+          strong generators, no cover needed; an upper bound for the
+          dimension, and a computed 0 proves ``Ext^1 = 0`` (under the
+          conditions in :mod:`vertex_algebras.module_ext_by_definition`).
 
         INPUT:
 
         - ``other`` -- a module over the vertex algebra of ``self``
-        - ``depth`` -- the depth up to which the kernel of ``cover`` is
-          generated and its relations imposed
-        - ``cover`` -- a module morphism onto ``self`` (its codomain must be
-          ``self``, else ``ValueError``)
+        - ``depth`` -- for ``'cover'``: the depth up to which the kernel of
+          ``cover`` is generated and its relations imposed; for
+          ``'definition'``: the window, weights up to the lower of the two
+          modules' lowest weights plus ``depth``
+        - ``cover`` -- (default: ``None``) a module morphism onto ``self``
+          (its codomain must be ``self``, else ``ValueError``); needed by
+          ``'cover'``
+        - ``algorithm`` -- (default: ``None``) ``'cover'``, ``'definition'``
+          or ``None``: ``'cover'`` if a cover is given, else
+          ``'definition'``
+        - ``options`` -- for ``'definition'``: ``margin``,
+          ``relations_up_to``, ``modulus``, ``certify``, ``max_primes``,
+          ``verbose`` (see
+          :class:`~vertex_algebras.module_ext_by_definition.Ext1ByDefinitionUpTo`)
 
         OUTPUT:
 
-        An :class:`~vertex_algebras.vertex_algebra_module_ext.Ext1UpTo`.
+        An :class:`~vertex_algebras.vertex_algebra_module_ext.Ext1UpTo`
+        (``'cover'``) or an
+        :class:`~vertex_algebras.module_ext_by_definition.Ext1ByDefinitionUpTo`
+        (``'definition'``).
 
         EXAMPLES::
 
@@ -1226,11 +1245,50 @@ class VertexAlgebraModule(_ArtFromRepr, CombinatorialFreeModule):
             sage: M = V.verma_module(2); pi = P.hom([0, M.highest_weight_vector()], M)
             sage: M.ext1_up_to(M, 3, pi).dimension()
             1
+
+        The same from the definition, without a cover::
+
+            sage: M.ext1_up_to(M, 2, algorithm='definition').dimension()
+            1
+            sage: M.ext1_up_to(M, 2).dimension()
+            1
+
+        TESTS::
+
+            sage: M.ext1_up_to(M, 2, algorithm='cover')
+            Traceback (most recent call last):
+            ...
+            ValueError: algorithm 'cover' needs a cover
+            sage: M.ext1_up_to(M, 2, pi, algorithm='definition')
+            Traceback (most recent call last):
+            ...
+            ValueError: algorithm 'definition' takes no cover
+            sage: M.ext1_up_to(M, 2, algorithm='zhu')
+            Traceback (most recent call last):
+            ...
+            ValueError: unknown algorithm 'zhu' (use 'cover' or 'definition')
+            sage: M.ext1_up_to(M, 2, pi, margin=1)
+            Traceback (most recent call last):
+            ...
+            TypeError: algorithm 'cover' takes no options (got ['margin'])
         """
-        from .vertex_algebra_module_ext import Ext1UpTo
-        if cover.codomain() is not self:
-            raise ValueError('{} is not a map onto {}'.format(cover, self))
-        return Ext1UpTo(cover, other, depth)
+        if algorithm is None:
+            algorithm = 'cover' if cover is not None else 'definition'
+        if algorithm == 'cover':
+            from .vertex_algebra_module_ext import Ext1UpTo
+            if cover is None:
+                raise ValueError("algorithm 'cover' needs a cover")
+            if options:
+                raise TypeError("algorithm 'cover' takes no options (got {})".format(sorted(options)))
+            if cover.codomain() is not self:
+                raise ValueError('{} is not a map onto {}'.format(cover, self))
+            return Ext1UpTo(cover, other, depth)
+        if algorithm == 'definition':
+            from .module_ext_by_definition import Ext1ByDefinitionUpTo
+            if cover is not None:
+                raise ValueError("algorithm 'definition' takes no cover")
+            return Ext1ByDefinitionUpTo(self, other, depth, **options)
+        raise ValueError("unknown algorithm {!r} (use 'cover' or 'definition')".format(algorithm))
 
     def fusion_product(self, other):
         r"""
