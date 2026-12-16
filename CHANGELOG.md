@@ -61,14 +61,17 @@ change.
 - Faster linear algebra modulo a prime: spans over a prime field GF(p),
   p < 2^63, eliminate in C++ as those over the rationals do (for example
   the computations of `ext1_up_to` and `invariant_forms_up_to` with
-  `modulus=`).
+  `modulus=`). With several threads (`VertexAlgebraParallelism`), each
+  batch of vectors is first reduced in parallel, over the rationals and
+  modulo a prime (the same results for any number of threads).
 - Faster screening twists: the action by the deformed states is summed in
   C++, with the products of basis vectors memoized there and computed in
   batches; `ext1_up_to(..., algorithm='definition')` and
   `invariant_forms_up_to` also pause Python's cyclic garbage collector.
   For the W(2, 3) projectives: the invariant forms of P(5) in weights <= 7
-  in 75 s instead of 8 minutes, Ext^1(P(1), W(2)) modulo a prime in 10
-  minutes instead of 41.
+  in 75 s instead of 8 minutes, Ext^1(P(1), W(2)) modulo a prime in 5
+  minutes instead of 41 (with the faster pivots of spans and the
+  memoized grades of lattice modules).
 
 ## [0.1.0a6] - 2026-11-30
 

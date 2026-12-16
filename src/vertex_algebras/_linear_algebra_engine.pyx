@@ -64,7 +64,7 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         void set_rank(uint32_t, int64_t)
         void set_nlabels(uint32_t)
         void load_row(uint32_t, const QData &, const QData &) except +_raise_error
-        vector[cbool] insert_many(const vector[QData] &, PollFn) except +_raise_error
+        vector[cbool] insert_many(const vector[QData] &, PollFn, int) except +_raise_error nogil
         double fill(int64_t)
         vector[pair[uint32_t, pair[QData, QData]]] rows() except +_raise_error
         vector[uint32_t] keys() except +_raise_error
@@ -76,7 +76,7 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         void set_rank(uint32_t, int64_t)
         void set_nlabels(uint32_t)
         void load_row(uint32_t, const QData &, const QData &) except +_raise_error
-        vector[cbool] insert_many(const vector[QData] &, PollFn) except +_raise_error
+        vector[cbool] insert_many(const vector[QData] &, PollFn, int) except +_raise_error nogil
         double fill(int64_t)
         vector[pair[uint32_t, pair[QData, QData]]] rows() except +_raise_error
         vector[uint32_t] keys() except +_raise_error
@@ -189,7 +189,7 @@ cdef class QEchelon_:
         """
         self.e.load_row(p, _q_in(row), _q_in(combo))
 
-    def insert_many(self, vecs):
+    def insert_many(self, vecs, int nthreads=1):
         """
         Insert the vectors; return for each whether it was independent (an
         interrupt keeps the committed ones: :meth:`done`).
@@ -200,11 +200,32 @@ cdef class QEchelon_:
             sage: E = QEchelon_(False)
             sage: E.insert_many([[(0, 1, 2)], [(0, 3, 1)], [(1, 2**70, 3)]])
             [True, False, True]
+
+        TESTS:
+
+        With threads (each batch reduced by the rows of its start in
+        parallel, then inserted in order): the same flags, rows and combos
+        as one by one::
+
+            sage: set_random_seed(5)
+            sage: def rv(): return [(randint(0, 40), randint(-9, 9), randint(1, 4)) for _ in range(randint(1, 8))]
+            sage: batches = [[rv() for _ in range(30)] for _ in range(6)]
+            sage: A, B = QEchelon_(True), QEchelon_(True)
+            sage: fa = [f for b in batches for f in A.insert_many(b)]
+            sage: fb = [f for b in batches for f in B.insert_many(b, nthreads=3)]
+            sage: fa == fb, A.rows() == B.rows(), fa.count(True)
+            (True, True, 41)
         """
         cdef vector[QData] vs
+        cdef vector[cbool] r
         for v in vecs:
             vs.push_back(_q_in(v))
-        return list(self.e.insert_many(vs, <PollFn>_poll))
+        if nthreads > 1:
+            with nogil:
+                r = self.e.insert_many(vs, <PollFn>_poll, nthreads)
+        else:
+            r = self.e.insert_many(vs, <PollFn>_poll, 1)
+        return list(r)
 
     def done(self):
         """
@@ -378,7 +399,7 @@ cdef class ModEchelon_:
         """
         self.e.load_row(p, _q_in(row), _q_in(combo))
 
-    def insert_many(self, vecs):
+    def insert_many(self, vecs, int nthreads=1):
         """
         As :meth:`QEchelon_.insert_many`.
 
@@ -387,11 +408,32 @@ cdef class ModEchelon_:
             sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
             sage: ModEchelon_(False, 3).insert_many([[(0, 1, 2)], [(0, 3, 1)], [(1, 4, 1)]])
             [True, False, True]
+
+        TESTS:
+
+        With threads, as :meth:`QEchelon_.insert_many` (also the combos)::
+
+            sage: set_random_seed(5)
+            sage: def rv(): return [(randint(0, 40), randint(-9, 9), 1) for _ in range(randint(1, 8))]
+            sage: batches = [[rv() for _ in range(30)] for _ in range(6)]
+            sage: for combos in [False, True]:
+            ....:     A, B = ModEchelon_(combos, 101), ModEchelon_(combos, 101)
+            ....:     fa = [f for b in batches for f in A.insert_many(b)]
+            ....:     fb = [f for b in batches for f in B.insert_many(b, nthreads=3)]
+            ....:     assert fa == fb and A.rows() == B.rows()
+            sage: fa.count(True)
+            41
         """
         cdef vector[QData] vs
+        cdef vector[cbool] r
         for v in vecs:
             vs.push_back(_q_in(v))
-        return list(self.e.insert_many(vs, <PollFn>_poll))
+        if nthreads > 1:
+            with nogil:
+                r = self.e.insert_many(vs, <PollFn>_poll, nthreads)
+        else:
+            r = self.e.insert_many(vs, <PollFn>_poll, 1)
+        return list(r)
 
     def done(self):
         """

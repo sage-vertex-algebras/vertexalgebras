@@ -964,6 +964,19 @@ class _Block:
             ....:     assert B.contains(t) == C.contains(t) and B.coordinates(vecs[1]) == C.coordinates(vecs[1])
             ....:     assert B.insert(t, 'x') == C.insert(t, 'x') and B._rows == C._rows
             ....:     assert not fB[50] and all(c.parent() is K for r, _ in B._rows.values() for c in r.values())
+
+        With two threads (each batch reduced in parallel by the rows of its
+        start): the same flags, rows and labels, over ``QQ`` and ``GF(p)``::
+
+            sage: from vertex_algebras.vertex_algebra import VertexAlgebraParallelism
+            sage: for K in [QQ, GF(101)]:
+            ....:     vecs = [{(i % 25, j): K(randint(-5, 5)) for j in range(randint(1, 5))} for i in range(200)]
+            ....:     A, B = _Block(K, key_order=lambda k: k), _Block(K, key_order=lambda k: k)
+            ....:     fa = A.insert_many(vecs[:100]) + A.insert_many(vecs[100:])
+            ....:     VertexAlgebraParallelism().set(2)
+            ....:     fb = B.insert_many(vecs[:100]) + B.insert_many(vecs[100:])
+            ....:     VertexAlgebraParallelism().reset()
+            ....:     assert fa == fb and A.rows() == B.rows() and A.labels() == B.labels()
         """
         from sage.rings.rational_field import QQ
         mod = _frac_engine()
@@ -1035,6 +1048,8 @@ class _Block:
                     self._labels.append(l)
                     self._keep(v)
 
+        from .vertex_algebra import _nproc
+        nthreads = _nproc()
         ncols = len(keys)
         if prime is None:
             checks = [i for i in range(len(vecs)) if i % FILL_CHECK == 0 or i in (4, 8)]
@@ -1046,7 +1061,7 @@ class _Block:
                 return out + self._dense_insert_many(vecs[i:], labels[i:], greedy)
             b = checks[j + 1] if j + 1 < len(checks) else len(vecs)
             try:
-                flags = E.insert_many([conv(v, key_id) for v in vecs[i:b]])
+                flags = E.insert_many([conv(v, key_id) for v in vecs[i:b]], nthreads)
             except BaseException:
                 accept(E.done(), i)   # the inserts committed before the interrupt
                 sync()

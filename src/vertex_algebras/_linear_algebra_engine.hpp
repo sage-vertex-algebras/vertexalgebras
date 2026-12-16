@@ -27,7 +27,13 @@
 #include <flint/nmod_mat.h>
 #include <flint/ulong_extras.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <exception>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -344,6 +350,55 @@ class SparseRREF {
     bool insert(Vec r) {
         Vec t;
         reduce_vec(r, t);
+        return finish(std::move(r), t, nullptr);
+    }
+    // r reduced by the FROZEN rows (no state changed: several threads may
+    // call it at once): t = the multipliers, cpart = sum t_p combo_p (with
+    // combos); stop is checked now and then
+    void reduce_frozen(Vec &r, Vec &cpart, const std::atomic<bool> &stop) const {
+        std::vector<uint32_t> ps;
+        for (const auto &kv : r)
+            if (rows.count(kv.first)) ps.push_back(kv.first);
+        E m(R), t(R);
+        size_t n = 0;
+        for (uint32_t p : ps) {
+            auto it = r.find(p);
+            if (it == r.end()) continue;
+            if ((++n & 63) == 0 && stop.load(std::memory_order_relaxed)) throw Interrupted();
+            E c = it->second;
+            R.neg(m, c);
+            const auto &rc = rows.at(p);
+            for (const auto &kv : rc.first) {
+                R.mul(t, kv.second, m);
+                auto jt = r.find(kv.first);
+                if (jt == r.end()) r.emplace(kv.first, t);
+                else {
+                    R.add(jt->second, t);
+                    if (R.is_zero(jt->second)) r.erase(jt);
+                }
+            }
+            if (combos)
+                for (const auto &kv : rc.second) {
+                    R.mul(t, kv.second, c);
+                    auto jt = cpart.find(kv.first);
+                    if (jt == cpart.end()) cpart.emplace(kv.first, t);
+                    else {
+                        R.add(jt->second, t);
+                        if (R.is_zero(jt->second)) cpart.erase(jt);
+                    }
+                }
+        }
+    }
+    // a vector reduced by the frozen rows (reduce_frozen, giving cpart): its
+    // insert, as insert() of the original vector would do it now
+    bool insert_reduced(Vec r, const Vec &cpart) {
+        Vec t;
+        reduce_vec(r, t);                 // by the rows added since
+        return finish(std::move(r), t, &cpart);
+    }
+    // r reduced by all rows (multipliers t; cpart: the combo part of an
+    // earlier reduction): record the new row, or false if r = 0
+    bool finish(Vec r, const Vec &t, const Vec *cpart) {
         if (r.empty()) return false;
         uint32_t idx = nlabels;
         Vec combo;
@@ -352,6 +407,7 @@ class SparseRREF {
         if (combos) {
             R.set_si(m, -1);
             addmul(combo, combo_of(t), m);
+            if (cpart) addmul(combo, *cpart, m);
             auto it = combo.find(idx);
             if (it == combo.end()) combo.emplace(idx, one);
             else R.add(it->second, one);
@@ -696,11 +752,77 @@ class FieldEchelon {
         S.rows.emplace(p, std::make_pair(in(row), in(combo)));
         S.pivot_order.push_back(p);
     }
-    std::vector<bool> insert_many(const std::vector<QData> &vs, PollFn pl) {
+    // nthreads > 1: the vectors are first reduced by the rows of the start
+    // of the batch in nthreads threads (most of the work: most vectors of a
+    // large batch are dependent), then inserted in order, each reduced by
+    // the rows added since: the same flags, pivots, rows and combos as
+    // inserting them one by one (the remainder modulo a span in reduced
+    // echelon form does not depend on the order of the reduction).  The
+    // caller holds a MaybeGmpMalloc for fields with GMP numbers.
+    std::vector<bool> insert_many(const std::vector<QData> &vs, PollFn pl, int nthreads = 1) {
         S.poll = pl;
         done.clear();
         try {
-            for (const QData &d : vs) done.push_back(S.insert(in(d)));
+            if (nthreads <= 1 || vs.size() < 2 || S.rows.empty()) {
+                for (const QData &d : vs) done.push_back(S.insert(in(d)));
+            } else {
+                MaybeGmpMalloc guard(nthreads);
+                size_t N = vs.size();
+                std::vector<Vec> red(N), cp(N);
+                for (size_t i = 0; i < N; i++) red[i] = in(vs[i]);
+                std::atomic<bool> stop{false};
+                std::atomic<size_t> next{0};
+                std::exception_ptr err;
+                std::mutex m;
+                std::condition_variable cv;
+                int finished = 0;
+                auto work = [&]() {
+                    try {
+                        for (;;) {
+                            if (stop.load(std::memory_order_relaxed)) break;
+                            size_t i = next.fetch_add(1);
+                            if (i >= N) break;
+                            S.reduce_frozen(red[i], cp[i], stop);
+                        }
+                    } catch (...) {
+                        std::lock_guard<std::mutex> g(m);
+                        if (!err) err = std::current_exception();
+                        stop.store(true);
+                    }
+                    flint_cleanup();
+                    {
+                        std::lock_guard<std::mutex> g(m);
+                        finished++;
+                    }
+                    cv.notify_one();
+                };
+                int T = (int)std::min((size_t)nthreads, N);
+                std::vector<std::thread> th;
+                int started = 0;
+                try {
+                    for (; started < T; started++) th.emplace_back(work);
+                } catch (...) {
+                    std::lock_guard<std::mutex> g(m);
+                    if (!err) err = std::current_exception();
+                    stop.store(true);
+                }
+                {
+                    // the calling thread polls (Ctrl-C) while the workers run
+                    std::unique_lock<std::mutex> lk(m);
+                    while (finished < started) {
+                        cv.wait_for(lk, std::chrono::milliseconds(POLL_MS));
+                        if (finished < started && pl && !stop.load()) {
+                            lk.unlock();
+                            if (pl()) stop.store(true);
+                            lk.lock();
+                        }
+                    }
+                }
+                for (auto &t : th) t.join();
+                if (err) std::rethrow_exception(err);
+                if (stop.load()) throw Interrupted();
+                for (size_t i = 0; i < N; i++) done.push_back(S.insert_reduced(std::move(red[i]), cp[i]));
+            }
         } catch (...) {
             S.poll = nullptr;
             throw;              // done: the inserts committed before

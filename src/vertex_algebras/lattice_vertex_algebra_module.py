@@ -135,7 +135,9 @@ def _module_grading(V):
     identity) this is ``L°`` itself, realised in ``QQ^n`` so that ``e^p`` has
     grade ``p``.  ``q_grade(G, λ)`` is the grade (in ``A``) of the ``q ∈ L``
     with ``horizontal_grade(e^{λ+q}) = G``, ``None`` if there are none.  Cached on
-    ``V``: all modules share ``B``.
+    ``V``: all modules share ``B``; ``grade_of_p`` memoizes its values (a
+    module's normal forms ask for the grades of the same few lattice
+    vectors very often).
 
     EXAMPLES::
 
@@ -150,6 +152,8 @@ def _module_grading(V):
         True
         sage: grade_of_p((1/2,)), grade_of_p((3/2,)), q_grade(grade_of_p((3/2,)), (1/2,))
         ((1,), (3,), (1,))
+        sage: grade_of_p((3/2,)) is grade_of_p([3/2])
+        True
     """
     gd = V._grading
     if gd is None:
@@ -204,7 +208,15 @@ def _module_grading(V):
             if any(c not in ZZ for c in s):
                 return None
             return A.reduce(tuple(x + Gamma * s.change_ring(ZZ)))
-    data = (BG, iota, grade_of_p, q_grade)
+    grades = {}               # memo: the grade of each lattice vector met
+
+    def grade_memo(p):
+        p = tuple(p)
+        g = grades.get(p)
+        if g is None:
+            g = grades[p] = grade_of_p(p)
+        return g
+    data = (BG, iota, grade_memo, q_grade)
     V._lattice_module_grading = data
     return data
 
