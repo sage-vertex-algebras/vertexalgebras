@@ -92,6 +92,7 @@ from sage.structure.sage_object import SageObject
 
 from ._keyed_spans import KeyedSpan
 from .module_ext_by_definition import _adapter, _lowest_weight
+from .vertex_algebra import _gc_paused
 
 
 def _adjoint_terms(om, a):
@@ -171,6 +172,7 @@ class InvariantFormsUpTo(SageObject):
         1
     """
 
+    @_gc_paused
     def __init__(self, M, depth, modulus=None, verbose=False):
         r"""
         TESTS::

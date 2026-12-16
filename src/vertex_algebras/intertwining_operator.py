@@ -253,6 +253,33 @@ class IntertwiningOperator(UniqueRepresentation, SageObject):
             self._prod_cache[key] = r
         return r
 
+    def _product_keys_many(self, tasks):
+        r"""
+        The products ``w_(n) u`` of basis keys for the ``tasks`` ``(w, n,
+        u)``: a list of raw dicts without zero coefficients, not cached
+        (for callers that keep their own memo).  Subclasses may compute
+        them together (e.g. in one call of a C++ engine).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.intertwining_operator import ModuleActionIntertwiningOperator
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); M = V.verma_module(0)
+            sage: Y = ModuleActionIntertwiningOperator(M)
+            sage: tasks = [(((0, 0),), 0, ((), 0)), (((0, 0),), 5, ((), 0))]
+            sage: Y._product_keys_many(tasks)
+            [{(((0, -1),), 0): 1}, {}]
+            sage: _ == [Y._product_mono(w, n, u) for w, n, u in tasks]
+            True
+        """
+        out = []
+        for w, n, u in tasks:
+            if n > self._nmax_key(w, u):
+                out.append({})
+            else:
+                out.append(_clean(self._product_key(w, n, u)))
+        return out
+
     def _product_raw(self, dw, n, du):
         r"""
         ``w_(n) u`` for raw dicts ``dw`` (over ``M1``) and ``du`` (over

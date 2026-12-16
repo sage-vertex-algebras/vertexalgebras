@@ -522,12 +522,30 @@ class _Block:
             return self._rows_d
         v = q.get('view')
         if v is None:
-            from sage.rings.rational_field import QQ
             keyof = q['keyof']
-            v = {keyof[p]: ({keyof[k]: QQ((a, b)) for k, a, b in row}, None)
+            c = self._coef_of_engine()
+            v = {keyof[p]: ({keyof[k]: c(a, b) for k, a, b in row}, None)
                  for p, row in q['E'].row_list()}
             q['view'] = v
         return v
+
+    def _coef_of_engine(self):
+        r"""
+        The conversion of an engine coefficient ``(numerator,
+        denominator)`` (``QEchelon_``, ``ModEchelon_``) to an element of
+        the ring.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._keyed_spans import _Block
+            sage: _Block(QQ)._coef_of_engine()(3, 6), _Block(GF(7))._coef_of_engine()(10, 1)
+            (1/2, 3)
+        """
+        from sage.rings.rational_field import QQ
+        R = self._R
+        if R is QQ:
+            return lambda a, b: QQ((a, b))
+        return lambda a, b: R(a) if b == 1 else R(a) / R(b)
 
     def _sync_q(self):
         r"""
@@ -542,16 +560,16 @@ class _Block:
             sage: B._sync_q(); B._qstate is None, B._rows[119][0]
             (True, {118: 1/2, 119: 1})
         """
-        from sage.rings.rational_field import QQ
         q = self._qstate
         if q is None:
             return
         E, keyof = q['E'], q['keyof']
         ok = self._combos_ok
+        c = self._coef_of_engine()
         rows = {}
         for p, row, cb in E.rows():
-            rows[keyof[p]] = ({keyof[k]: QQ((a, b)) for k, a, b in row},
-                              {k: QQ((a, b)) for k, a, b in cb} if ok else None)
+            rows[keyof[p]] = ({keyof[k]: c(a, b) for k, a, b in row},
+                              {k: c(a, b) for k, a, b in cb} if ok else None)
         self._rows_d = rows
         self._qstate = None
 
@@ -864,8 +882,16 @@ class _Block:
         if self._dense:
             return self._dense_insert_many(vecs, labels, greedy)
         from sage.rings.rational_field import QQ
-        if self._R is not QQ or len(vecs) < DENSE_MIN:
+        if len(vecs) < DENSE_MIN:
             return [self.insert(v, l) for v, l in zip(vecs, labels)]
+        if self._R is not QQ:
+            # GF(p): the sparse phase in C++ when it can (no dense backend)
+            out = None
+            if _prime_field_modulus(self._R) is not None:
+                out = self._engine_insert_many(vecs, labels, None, greedy)
+            if out is None:
+                out = [self.insert(v, l) for v, l in zip(vecs, labels)]
+            return out
         if self._qstate is not None:
             keyof = self._qstate['keyof']
             keys = {keyof[i] for i in self._qstate['E'].keys()}
@@ -889,14 +915,17 @@ class _Block:
 
     def _engine_insert_many(self, vecs, labels, keys, greedy):
         r"""
-        The sparse phase of :meth:`insert_many` over ``QQ`` in C++
-        (``_linear_algebra_engine.QEchelon_``): the same elimination (pivot
-        = the key of largest rank in the key order, combos by label index),
-        the same fill checks and switch to the dense backend; the rows are
-        written back to ``_rows`` at the end (also after an interrupt, with
-        the inserts committed so far).  ``None`` (the Python loop) without
-        the compiled engine or a key order (the Python pivot is then the
-        first key in dict order, which C++ cannot follow).
+        The sparse phase of :meth:`insert_many` over ``QQ`` or a prime
+        field ``GF(p)``, ``p < 2^63``, in C++
+        (``_linear_algebra_engine.QEchelon_``, ``ModEchelon_``): the same
+        elimination (pivot = the key of largest rank in the key order,
+        combos by label index); over ``QQ`` the same fill checks and switch
+        to the dense backend.  The rows stay in C++ until ``_rows`` is read
+        (also after an interrupt, with the inserts committed so far).
+        ``None`` (the Python loop) for other rings, without the compiled
+        engine or without a key order (the Python pivot is then the first
+        key in dict order, which C++ cannot follow).  ``keys``: the keys of
+        the rows and the batch (``None``: computed here).
 
         TESTS::
 
@@ -910,16 +939,55 @@ class _Block:
             sage: flags == C.insert_many(vecs), B._rows == C._rows, B._labels == C._labels
             (True, True, True)
             sage: SLA._LAE_TRIED, SLA._LAE = old
+
+        Over ``GF(p)`` (no combos: computed on demand), in two batches, with
+        a dependent vector, against the Python loop; then membership,
+        coordinates and a further insert::
+
+            sage: from vertex_algebras._keyed_spans import _frac_engine
+            sage: set_random_seed(2)
+            sage: for K in [GF(7), GF(2^61 - 1)]:
+            ....:     vecs = [{(i, j): K.random_element() for j in range(4) if random() < 0.7}
+            ....:             for i in range(50)]
+            ....:     vecs += [{(0, j): 2 * c for (_, j), c in vecs[0].items()}]
+            ....:     vecs += [{(i % 30, j): K.random_element() for j in range(4)} for i in range(40)]
+            ....:     B, C = _Block(K, key_order=lambda k: k), _Block(K, key_order=lambda k: k)
+            ....:     fB = B.insert_many(vecs[:60])
+            ....:     assert _frac_engine() is None or B._qstate is not None    # rows in C++
+            ....:     fB += B.insert_many(vecs[60:])
+            ....:     old = SLA._LAE_TRIED, SLA._LAE
+            ....:     SLA._LAE_TRIED, SLA._LAE = True, None
+            ....:     fC = C.insert_many(vecs[:60]) + C.insert_many(vecs[60:])
+            ....:     SLA._LAE_TRIED, SLA._LAE = old
+            ....:     assert fB == fC and B.labels() == C.labels() and B.rows() == C.rows()
+            ....:     t = {(3, 1): K(1), (40, 2): K(5)}
+            ....:     assert B.contains(t) == C.contains(t) and B.coordinates(vecs[1]) == C.coordinates(vecs[1])
+            ....:     assert B.insert(t, 'x') == C.insert(t, 'x') and B._rows == C._rows
+            ....:     assert not fB[50] and all(c.parent() is K for r, _ in B._rows.values() for c in r.values())
         """
         from sage.rings.rational_field import QQ
         mod = _frac_engine()
-        if mod is None or self._key_order is None or self._R is not QQ:
+        R = self._R
+        prime = None if R is QQ else _prime_field_modulus(R)
+        if mod is None or self._key_order is None or (R is not QQ and prime is None):
             return None
+        if keys is None:                 # GF(p): the keys of the rows and the batch
+            if self._qstate is not None:
+                keyof = self._qstate['keyof']
+                keys = {keyof[i] for i in self._qstate['E'].keys()}
+            else:
+                keys = set()
+                for row, _ in self._rows_d.values():
+                    keys.update(row)
+            for v in vecs:
+                keys.update(v)
         q = self._qstate
         if q is None:
             # the C++ state, kept between batches (until _rows is read):
             # E, the key ids (stable) and keyof = the keys by id
-            q = {'E': mod.QEchelon_(bool(self._combos_ok)), 'ids': {}, 'keyof': []}
+            E = (mod.QEchelon_(bool(self._combos_ok)) if prime is None
+                 else mod.ModEchelon_(bool(self._combos_ok), prime))
+            q = {'E': E, 'ids': {}, 'keyof': []}
             load = True
         else:
             load = False
@@ -934,13 +1002,20 @@ class _Block:
         order = sorted(keys, key=self._key_order)
         E.set_ranks((ids[k], r) for r, k in enumerate(order))
 
-        def conv(d, idmap):
-            out = []
-            for k, c in d.items():
-                if c:
-                    c = QQ(c)
-                    out.append((idmap(k), int(c.numerator()), int(c.denominator())))
-            return out
+        if prime is None:
+            def conv(d, idmap):
+                out = []
+                for k, c in d.items():
+                    if c:
+                        c = QQ(c)
+                        out.append((idmap(k), int(c.numerator()), int(c.denominator())))
+                return out
+        else:
+            et = type(R.one())         # elements of R convert by int() directly
+
+            def conv(d, idmap):
+                return [(idmap(k), int(c) if type(c) is et else int(R(c)), 1)
+                        for k, c in d.items() if c]
 
         key_id = ids.__getitem__
         if load:
@@ -961,9 +1036,12 @@ class _Block:
                     self._keep(v)
 
         ncols = len(keys)
-        checks = [i for i in range(len(vecs)) if i % FILL_CHECK == 0 or i in (4, 8)]
+        if prime is None:
+            checks = [i for i in range(len(vecs)) if i % FILL_CHECK == 0 or i in (4, 8)]
+        else:                       # no dense backend over GF(p): no fill checks
+            checks = [0] if vecs else []
         for j, i in enumerate(checks):
-            if E.fill(ncols) >= DENSE_FILL:
+            if prime is None and E.fill(ncols) >= DENSE_FILL:
                 sync()
                 return out + self._dense_insert_many(vecs[i:], labels[i:], greedy)
             b = checks[j + 1] if j + 1 < len(checks) else len(vecs)
@@ -2476,10 +2554,12 @@ class KeyedSpan:
             True
 
         An interrupted batch (here the 30th insert into a block raises
-        ``KeyboardInterrupt``; over ``GF(p)``, i.e. the Python elimination)
-        keeps the committed inserts; inserting the rest of the batch gives
-        the span of the uninterrupted batch::
+        ``KeyboardInterrupt``; over ``GF(p)`` with the compiled engine
+        switched off, i.e. the Python elimination) keeps the committed
+        inserts; inserting the rest of the batch gives the span of the
+        uninterrupted batch::
 
+            sage: old = SLA._LAE_TRIED, SLA._LAE; SLA._LAE_TRIED, SLA._LAE = True, None
             sage: Fp = GF(10007)
             sage: vp = [{k: Fp.random_element() for k in range(50) if random() < 0.9} for _ in range(60)]
             sage: ref = KeyedSpan(Fp, key_order=lambda k: k); _ = ref.insert_many(vp, range(60))
@@ -2503,6 +2583,7 @@ class KeyedSpan:
             sage: _ = P.insert_many(vp[29:], range(29, 60))
             sage: P.labels() == ref.labels(), P.rows() == ref.rows(), ref.rank()
             (True, True, 50)
+            sage: SLA._LAE_TRIED, SLA._LAE = old
         """
         vecs = list(vecs)
         n = len(vecs)
@@ -4242,6 +4323,27 @@ _USE_FRAC_ENGINE = True
 _LAE = None
 _LAE_OFF = None
 _LAE_TRIED = False
+
+
+def _prime_field_modulus(R):
+    r"""
+    The characteristic ``p`` of ``R`` if ``R`` is a prime field ``GF(p)``
+    with ``p < 2^63`` (the C++ sparse phase ``ModEchelon_``), else ``None``.
+
+    EXAMPLES::
+
+        sage: from vertex_algebras._keyed_spans import _prime_field_modulus
+        sage: _prime_field_modulus(GF(7)), _prime_field_modulus(GF(2^61 - 1)), _prime_field_modulus(GF(4))
+        (7, 2305843009213693951, None)
+        sage: _prime_field_modulus(QQ), _prime_field_modulus(GF(next_prime(2^64))), _prime_field_modulus(ZZ)
+        (None, None, None)
+    """
+    from sage.rings.finite_rings.finite_field_base import FiniteField
+    if isinstance(R, FiniteField) and R.degree() == 1:
+        p = int(R.characteristic())
+        if p < 2**63:
+            return p
+    return None
 
 
 def _frac_engine():

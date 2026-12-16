@@ -1358,13 +1358,18 @@ class LatticeIntertwiningOperator(IntertwiningOperator):
             sage: A2 = A2.with_conformal_vector(sum(A2.J(i).no(A2.J(i)) for i in range(2))/3 - A2.J(0).no(A2.J(1))/3)
             sage: M = A2.simple_module([1/3, 1/3]); N = A2.simple_module([2/3, 2/3])
             sage: Y = A2.intertwining_operator(M, N); o = Y.offset()
-            sage: ks = lambda X: [k for h in range(3) for k in X.weight_space(X._lowest_weight() + h).basis_keys()]
+            sage: ks = lambda X: [k for h in range(3) for k in X.weight_space(1/3 + h).basis_keys()]
             sage: res = check(Y, ks(M), ks(N), [o + k for k in range(-3, 3)])
+            sage: len(ks(M)), len(ks(N)), sum(1 for r in res if r)      # lowest weights 1/3
+            (39, 39, 231)
             sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
             sage: L = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
             sage: Mb, Mg = L.simple_module([-1/3]), L.simple_module([1/2])
             sage: Yg = L.intertwining_operator(Mg, Mb)
-            sage: res2 = check(Yg, ks(Mg), ks(Mb), [Yg.offset() + k for k in range(-3, 4)])
+            sage: ks1 = lambda X: [k for h in range(1, 4) for k in X.weight_space(h).basis_keys()]
+            sage: res2 = check(Yg, ks1(Mg), ks1(Mb), [Yg.offset() + k for k in range(-3, 4)])
+            sage: sum(1 for r in res2 if r)     # lowest weights 1 (the lattice bound is -1/24)
+            40
             sage: VertexAlgebraParallelism().set(2)
             sage: Y.clear_caches(); check(Y, ks(M), ks(N), [o + k for k in range(-3, 3)]) == res
             True
@@ -1374,6 +1379,85 @@ class LatticeIntertwiningOperator(IntertwiningOperator):
             return IntertwiningOperator._product_raw(self, dw, n, du)
         r = self._engine_product(dw, n, du, self._V._nthreads())
         return IntertwiningOperator._product_raw(self, dw, n, du) if r is None else r
+
+    def _product_keys_many(self, tasks):
+        r"""
+        The products ``w_(n) u`` of basis keys for the ``tasks`` ``(w, n,
+        u)`` (raw dicts, not cached): those below the bound of the modes in
+        one threaded call of the C++ engine (``nprod_el_many``; the
+        cocycle values memoized), else key by key.
+
+        TESTS:
+
+        The same products as :meth:`_product_key`, also with two threads::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.vertex_algebra import VertexAlgebraParallelism
+            sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
+            sage: L = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
+            sage: Mb, Mg = L.simple_module([-1/3]), L.simple_module([1/2])
+            sage: Y = L.intertwining_operator(Mg, Mb); o = Y.offset()
+            sage: ks = lambda X: [k for h in range(1, 4) for k in X.weight_space(h).basis_keys()]
+            sage: tasks = [(w, o + k, u) for w in ks(Mg) for u in ks(Mb) for k in range(-3, 3)]
+            sage: ref = [Y._product_mono(w, n, u) for w, n, u in tasks]
+            sage: Y._product_keys_many(tasks) == ref, len(tasks), sum(1 for r in ref if r)
+            (True, 216, 139)
+            sage: VertexAlgebraParallelism().set(2)
+            sage: Y._product_keys_many(tasks) == ref
+            True
+            sage: VertexAlgebraParallelism().reset()
+        """
+        out = [None] * len(tasks)
+        todo = []
+        for i, (w, n, u) in enumerate(tasks):
+            if n > self._nmax_key(w, u):
+                out[i] = {}
+            else:
+                todo.append(i)
+        E = self._engine() if todo else None
+        if E is not None:
+            V = self._V
+            B12 = QQ(V._form(self._lam1, self._lam2))
+            sh = lambda p, lam: tuple(ZZ(a - b) for a, b in zip(p, lam))
+            one = V.base_ring().one()
+            els, idx, keys, jobs, pairs = [], {}, [], [], {}
+
+            def el(tag, k, lam):
+                i = idx.get((tag, k))
+                if i is None:
+                    i = idx[tag, k] = len(keys)
+                    keys.append({(k[0], sh(k[1], lam)): one})
+                return i
+            for i in todo:
+                w, n, u = tasks[i]
+                m = QQ(n) + B12
+                if m not in ZZ:
+                    continue
+                jobs.append((i, (el(0, w, self._lam1), int(m), el(1, u, self._lam2))))
+                pairs[sh(w[1], self._lam1), sh(u[1], self._lam2)] = (w[1], u[1])
+            lifted = E._lift_all(*keys) if jobs else None
+            if lifted is not None:
+                memo = self.__dict__.setdefault('_eps_memo', {})
+                eps = []
+                try:
+                    for (t, s), (q, p) in pairs.items():
+                        e = memo.get((t, s))
+                        if e is None:
+                            e = memo[t, s] = E._lift_scalar(self._eta(q, p))
+                        eps.append((t, s, e))
+                except (ValueError, ArithmeticError, TypeError, AttributeError):
+                    eps = None
+                if eps is not None:
+                    base = tuple(a + b for a, b in zip(self._lam1, self._lam2))
+                    res = E._E.nprod_el_many(lifted, [t for _, t in jobs], eps, V._nthreads())
+                    for (i, _), r in zip(jobs, res):
+                        out[i] = {(k[0], tuple(a + c for a, c in zip(base, k[1]))): c
+                                  for k, c in E._el_down(r).items() if c}
+        for i, r in enumerate(out):
+            if r is None:
+                w, n, u = tasks[i]
+                out[i] = {k: c for k, c in self._product_key(w, n, u).items() if c}
+        return out
 
     def _engine_product(self, dw, n, du, nthreads):
         r"""

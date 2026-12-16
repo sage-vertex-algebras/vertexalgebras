@@ -12,7 +12,9 @@
 //          x_1..x_n, u_1..u_m with u_j standing for 1/p_j (the lifted ring of
 //          a C++ engine, universal_vertex_algebra._LiftedKernel);
 //   NFld   a number field QQ[t]/(m(t)), FLINT nf_elem; input as a polynomial
-//          in t (the power-basis coordinates of the engines' 'nf' kind).
+//          in t (the power-basis coordinates of the engines' 'nf' kind);
+//   QFld   QQ (FLINT fmpq), ModFld GF(p), p a word-size prime (FLINT nmod):
+//          the sparse phase of _Block (FieldEchelon, data num / den).
 // Coefficient data are engine terms (exponents, num, den)
 // (_engine_base.hpp); output fractions have integer coefficients.
 #pragma once
@@ -21,8 +23,14 @@
 #include <flint/fmpz_mpoly_q.h>
 #include <flint/nf.h>
 #include <flint/nf_elem.h>
+#include <flint/nmod.h>
 #include <flint/nmod_mat.h>
+#include <flint/ulong_extras.h>
+#include <algorithm>
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace vae {
 
@@ -563,9 +571,11 @@ class NFEchelon {
 };
 
 // ------------------------------------------------------------------------ //
-//  QQ (FLINT fmpq): the sparse phase of _keyed_spans._Block over QQ         //
+//  QQ (FLINT fmpq) and GF(p) (FLINT nmod): the sparse phase of              //
+//  _keyed_spans._Block over these fields                                    //
 // ------------------------------------------------------------------------ //
 struct QFld {
+    explicit QFld(uint64_t = 0) {}
     struct E {
         fmpq_t v;
         explicit E(const QFld &) { fmpq_init(v); }
@@ -581,47 +591,102 @@ struct QFld {
     void neg(E &r, const E &a) const { fmpq_neg(r.v, a.v); }
     void inv(E &r, const E &a) const { fmpq_inv(r.v, a.v); }
     void set_si(E &a, slong s) const { fmpq_set_si(a.v, s, 1); }
+    // n / m (m != 0)
+    void set_frac(E &a, const fmpz_t n, const fmpz_t m) const { fmpq_set_fmpz_frac(a.v, n, m); }
+    // n / m for word-size n, m != 0
+    void set_small(E &a, slong n, slong m) const {
+        if (m > 0) fmpq_set_si(a.v, n, (ulong)m);
+        else {
+            Z x(n), y(m);
+            fmpq_set_fmpz_frac(a.v, x.v, y.v);
+        }
+    }
+    Num num(const E &a) const { return num_of(fmpq_numref(a.v)); }
+    Num den(const E &a) const { return num_of(fmpq_denref(a.v)); }
+};
+
+// GF(p), p a prime < 2^63 (the caller checks primality)
+struct ModFld {
+    nmod_t mod;
+    explicit ModFld(uint64_t p) {
+        if (p < 2 || p >= (UWORD(1) << 63)) throw std::invalid_argument("ModFld: modulus out of range");
+        nmod_init(&mod, p);
+    }
+    struct E {
+        ulong v = 0;
+        explicit E(const ModFld &) {}
+    };
+    bool is_zero(const E &a) const { return a.v == 0; }
+    void add(E &a, const E &b) const { a.v = nmod_add(a.v, b.v, mod); }
+    void mul(E &r, const E &a, const E &b) const { r.v = nmod_mul(a.v, b.v, mod); }
+    void neg(E &r, const E &a) const { r.v = nmod_neg(a.v, mod); }
+    void inv(E &r, const E &a) const { r.v = n_invmod(a.v, mod.n); }
+    void set_si(E &a, slong s) const {
+        ulong u = (ulong)(s < 0 ? -(s + 1) : s) % mod.n;    // no overflow at WORD_MIN
+        a.v = s < 0 ? nmod_neg(nmod_add(u, 1, mod), mod) : u;
+    }
+    void set_frac(E &a, const fmpz_t n, const fmpz_t m) const {
+        ulong d = fmpz_fdiv_ui(m, mod.n);
+        if (!d) throw std::invalid_argument("denominator divisible by the modulus");
+        a.v = nmod_mul(fmpz_fdiv_ui(n, mod.n), n_invmod(d, mod.n), mod);
+    }
+    void set_small(E &a, slong n, slong m) const {
+        E d(*this);
+        set_si(a, n);
+        if (m == 1) return;
+        set_si(d, m);
+        if (!d.v) throw std::invalid_argument("denominator divisible by the modulus");
+        a.v = nmod_mul(a.v, n_invmod(d.v, mod.n), mod);
+    }
+    Num num(const E &a) const { Num x; x.small = (slong)a.v; return x; }
+    Num den(const E &) const { Num x; x.small = 1; return x; }
 };
 
 // (key id or label index, (numerator, denominator))
 using QData = std::vector<std::pair<uint32_t, std::pair<Num, Num>>>;
 
-class QEchelon {
+template <class F>
+class FieldEchelon {
   public:
-    QFld F;
-    SparseRREF<QFld> S;
+    F Fl;
+    SparseRREF<F> S;
     std::vector<bool> done;     // flags of the last batch (also when interrupted)
-    explicit QEchelon(bool combos) : S(F, combos) {}
-    using Vec = SparseRREF<QFld>::Vec;
+    explicit FieldEchelon(bool combos, uint64_t p = 0) : Fl(p), S(Fl, combos) {}
+    using Vec = typename SparseRREF<F>::Vec;
     void set_rank(uint32_t k, int64_t r) { S.set_rank(k, r); }
     void set_nlabels(uint32_t n) { S.nlabels = n; }
     Vec in(const QData &d) const {
         Vec v;
         Z n, m;
         for (const auto &t : d) {
-            num_get(n.v, t.second.first);
-            num_get(m.v, t.second.second);
-            if (fmpz_is_zero(n.v)) continue;
-            if (fmpz_is_zero(m.v)) throw std::invalid_argument("zero denominator");
-            QFld::E c(F);
-            fmpq_set_fmpz_frac(c.v, n.v, m.v);
+            typename F::E c(Fl);
+            if (t.second.first.hex.empty() && t.second.second.hex.empty()) {
+                if (t.second.second.small == 0) throw std::invalid_argument("zero denominator");
+                Fl.set_small(c, t.second.first.small, t.second.second.small);
+            } else {
+                num_get(n.v, t.second.first);
+                num_get(m.v, t.second.second);
+                if (fmpz_is_zero(m.v)) throw std::invalid_argument("zero denominator");
+                Fl.set_frac(c, n.v, m.v);
+            }
+            if (Fl.is_zero(c)) continue;
             auto it = v.find(t.first);
             if (it == v.end()) v.emplace(t.first, std::move(c));
             else {
-                F.add(it->second, c);
-                if (F.is_zero(it->second)) v.erase(it);
+                Fl.add(it->second, c);
+                if (Fl.is_zero(it->second)) v.erase(it);
             }
         }
         return v;
     }
-    static QData out(const Vec &v) {
+    QData out(const Vec &v) const {
         std::vector<uint32_t> ks;
         for (const auto &kv : v) ks.push_back(kv.first);
         std::sort(ks.begin(), ks.end());
         QData d;
         for (uint32_t k : ks) {
-            const QFld::E &c = v.at(k);
-            d.emplace_back(k, std::make_pair(num_of(fmpq_numref(c.v)), num_of(fmpq_denref(c.v))));
+            const typename F::E &c = v.at(k);
+            d.emplace_back(k, std::make_pair(Fl.num(c), Fl.den(c)));
         }
         return d;
     }
@@ -674,6 +739,217 @@ class QEchelon {
             o.emplace_back(p, std::make_pair(out(rc.first), out(rc.second)));
         }
         return o;
+    }
+};
+using QEchelon = FieldEchelon<QFld>;
+using ModEchelon = FieldEchelon<ModFld>;
+
+// ------------------------------------------------------------------------ //
+//  Memoized sums of a bilinear map over QQ: the terms of a sector-twisted  //
+//  module (module_twists.SectorTwistedModule._terms_raw)                    //
+// ------------------------------------------------------------------------ //
+// For basis keys b (of V) and a sector s the caller registers the TERMS
+// (j, c, d, op, w): w a sparse vector of keys; the products op(w')_(m) u
+// of keys w', u (op an index, m a rational mode) are memoized as sparse
+// vectors.  act(dV, n, s, x) is the sum over b in dV, the terms (j, c, d,
+// op, w) of (b, s), w' in w and u in x of
+//     dV[b] c w[w'] x[u] op(w')_(n - d) u        (in sector j),
+// or, when terms or products are missing, the lists of what is missing
+// (the caller computes and registers them, then calls again).  Keys are
+// integer ids given by the caller; d is an integer, n = num / den.
+struct ProdKey {
+    uint32_t op, w, u;
+    int64_t num, den;
+    bool operator==(const ProdKey &o) const {
+        return op == o.op && w == o.w && u == o.u && num == o.num && den == o.den;
+    }
+};
+struct ProdKeyHash {
+    size_t operator()(const ProdKey &k) const {
+        uint64_t h = 1469598103934665603ULL;
+        auto mix = [&h](uint64_t x) { h ^= x + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+        mix(k.op); mix(k.w); mix(k.u); mix((uint64_t)k.num); mix((uint64_t)k.den);
+        return (size_t)h;
+    }
+};
+
+// (sector j, key id, (numerator, denominator))
+using SumData = std::vector<std::pair<std::pair<uint32_t, uint32_t>, std::pair<Num, Num>>>;
+// terms ((j, op), d), ((cnum, cden), w)
+using TermData = std::vector<std::pair<std::pair<std::pair<uint32_t, uint32_t>, int64_t>,
+                                       std::pair<std::pair<Num, Num>, QData>>>;
+
+class BilinearSums {
+  public:
+    using QE = QFld::E;
+    using SVec = std::vector<std::pair<uint32_t, QE>>;
+    // a copyable fmpz
+    struct ZE {
+        fmpz_t v;
+        ZE() { fmpz_init(v); }
+        ZE(const ZE &o) { fmpz_init_set(v, o.v); }
+        ZE(ZE &&o) noexcept { fmpz_init(v); fmpz_swap(v, o.v); }
+        ZE &operator=(const ZE &o) { if (this != &o) fmpz_set(v, o.v); return *this; }
+        ZE &operator=(ZE &&o) noexcept { fmpz_swap(v, o.v); return *this; }
+        ~ZE() { fmpz_clear(v); }
+    };
+    // a product: integer numerators over one positive denominator
+    struct PVal {
+        ZE den;
+        std::vector<std::pair<uint32_t, ZE>> nums;
+    };
+    struct TTerm {
+        uint32_t j, op;
+        int64_t d;
+        QE c;
+        SVec w;
+    };
+    QFld F;
+    std::unordered_map<uint64_t, std::vector<TTerm>> terms;     // (b, s) -> terms
+    std::unordered_map<ProdKey, PVal, ProdKeyHash> memo;
+    std::vector<uint32_t> missing_terms;                        // of the last act
+    std::vector<ProdKey> missing_products;
+    PollFn poll = nullptr;
+    unsigned long ops = 0;
+
+    static uint64_t tkey(uint32_t b, uint32_t s) { return ((uint64_t)b << 32) | s; }
+    void tick() {
+        if (poll && (++ops % 4096) == 0 && poll()) throw Interrupted();
+    }
+    QE frac(const Num &n, const Num &m) const {
+        Z a, b;
+        num_get(a.v, n);
+        num_get(b.v, m);
+        if (fmpz_is_zero(b.v)) throw std::invalid_argument("zero denominator");
+        QE c(F);
+        fmpq_set_fmpz_frac(c.v, a.v, b.v);
+        return c;
+    }
+    SVec svec(const QData &d) const {
+        SVec v;
+        for (const auto &t : d) {
+            QE c = frac(t.second.first, t.second.second);
+            if (!F.is_zero(c)) v.emplace_back(t.first, std::move(c));
+        }
+        return v;
+    }
+    bool has_terms(uint32_t b, uint32_t s) const { return terms.count(tkey(b, s)) != 0; }
+    // the terms of (b, s): (j, c, d, op, w); replaces earlier ones
+    void set_terms(uint32_t b, uint32_t s, const TermData &ts) {
+        std::vector<TTerm> v;
+        for (const auto &t : ts) {
+            QE c = frac(t.second.first.first, t.second.first.second);
+            if (F.is_zero(c)) continue;
+            v.push_back(TTerm{t.first.first.first, t.first.first.second, t.first.second, std::move(c),
+                              svec(t.second.second)});
+        }
+        terms[tkey(b, s)] = std::move(v);
+    }
+    void set_product(uint32_t op, int64_t num, int64_t den, uint32_t w, uint32_t u, const QData &val) {
+        if (den <= 0) throw std::invalid_argument("the denominator must be positive");
+        SVec v = svec(val);
+        PVal pv;
+        fmpz_one(pv.den.v);
+        for (const auto &kv : v) fmpz_lcm(pv.den.v, pv.den.v, fmpq_denref(kv.second.v));
+        Z q;
+        for (const auto &kv : v) {
+            ZE x;
+            fmpz_divexact(q.v, pv.den.v, fmpq_denref(kv.second.v));
+            fmpz_mul(x.v, fmpq_numref(kv.second.v), q.v);
+            pv.nums.emplace_back(kv.first, std::move(x));
+        }
+        memo[ProdKey{op, w, u, num, den}] = std::move(pv);
+    }
+    size_t memo_size() const { return memo.size(); }
+    // 0: done (the sum in out); 1: terms missing (missing_terms);
+    // 2: products missing (missing_products, each once).  The sum is
+    // accumulated as integers over a common denominator L (raised to a
+    // multiple when a contribution needs it): no gcd per entry.
+    int act(const QData &dV, int64_t num, int64_t den, uint32_t s, const QData &x, SumData &out, PollFn pl) {
+        if (den <= 0) throw std::invalid_argument("the denominator must be positive");
+        poll = pl;
+        missing_terms.clear();
+        missing_products.clear();
+        out.clear();
+        SVec dv = svec(dV), xv = svec(x);
+        std::vector<const std::vector<TTerm> *> tl;
+        for (const auto &bc : dv) {
+            auto it = terms.find(tkey(bc.first, s));
+            if (it == terms.end()) missing_terms.push_back(bc.first);
+            else tl.push_back(&it->second);
+        }
+        if (!missing_terms.empty()) {
+            poll = nullptr;
+            return 1;
+        }
+        std::unordered_map<uint64_t, size_t> pos;       // (j, key) -> index in acc
+        std::vector<std::pair<uint64_t, ZE>> acc;
+        std::unordered_set<ProdKey, ProdKeyHash> seen;
+        QE cbc(F), cw(F), cwu(F), sc(F);
+        Z L(1), f, mult;
+        bool missing = false;
+        try {
+            for (size_t bi = 0; bi < dv.size(); bi++) {
+                for (const TTerm &T : *tl[bi]) {
+                    F.mul(cbc, dv[bi].second, T.c);
+                    int64_t m = num - T.d * den;
+                    for (const auto &wc : T.w) {
+                        F.mul(cw, cbc, wc.second);
+                        for (const auto &uc : xv) {
+                            tick();
+                            ProdKey pk{T.op, wc.first, uc.first, m, den};
+                            auto it = memo.find(pk);
+                            if (it == memo.end()) {
+                                if (seen.insert(pk).second) missing_products.push_back(pk);
+                                missing = true;
+                                continue;
+                            }
+                            const PVal &pv = it->second;
+                            if (missing || pv.nums.empty()) continue;
+                            // sc = cw cu / den = a / b; the contributions a (L / b) nums / L
+                            if (fmpq_is_one(uc.second.v)) fmpq_div_fmpz(sc.v, cw.v, pv.den.v);
+                            else {
+                                F.mul(cwu, cw, uc.second);
+                                fmpq_div_fmpz(sc.v, cwu.v, pv.den.v);
+                            }
+                            const fmpz *b = fmpq_denref(sc.v);
+                            if (!fmpz_divisible(L.v, b)) {
+                                fmpz_lcm(f.v, L.v, b);
+                                fmpz_divexact(f.v, f.v, L.v);
+                                for (auto &e : acc) fmpz_mul(e.second.v, e.second.v, f.v);
+                                fmpz_mul(L.v, L.v, f.v);
+                            }
+                            fmpz_divexact(mult.v, L.v, b);
+                            fmpz_mul(mult.v, mult.v, fmpq_numref(sc.v));
+                            for (const auto &kv : pv.nums) {
+                                uint64_t key = ((uint64_t)T.j << 32) | kv.first;
+                                auto p = pos.find(key);
+                                if (p == pos.end()) {
+                                    pos.emplace(key, acc.size());
+                                    acc.emplace_back(key, ZE());
+                                    fmpz_mul(acc.back().second.v, mult.v, kv.second.v);
+                                } else {
+                                    fmpz_addmul(acc[p->second].second.v, mult.v, kv.second.v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (...) {
+            poll = nullptr;
+            throw;
+        }
+        poll = nullptr;
+        if (missing) return 2;
+        QE c(F);
+        for (const auto &kv : acc) {
+            if (fmpz_is_zero(kv.second.v)) continue;
+            fmpq_set_fmpz_frac(c.v, kv.second.v, L.v);
+            out.emplace_back(std::make_pair((uint32_t)(kv.first >> 32), (uint32_t)(kv.first & 0xffffffffu)),
+                             std::make_pair(num_of(fmpq_numref(c.v)), num_of(fmpq_denref(c.v))));
+        }
+        return 0;
     }
 };
 

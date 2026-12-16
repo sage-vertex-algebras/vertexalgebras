@@ -1486,9 +1486,115 @@ class SectorTwistedModule(VertexAlgebraModule):
         self._terms_memo[b] = out
         return out
 
+    def _sums(self):
+        r"""
+        The C++ memoized sums of the terms (``BilinearSums_`` of the
+        compiled ``_linear_algebra_engine``) with the key ids, or ``None``
+        (no compiled engine, or a base ring other than ``QQ``).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras._keyed_spans import _frac_engine
+            sage: J = va.Lattice(QQ, matrix([[4]])).J(0)
+            sage: V = va.Lattice(QQ, matrix([[4]]), conformal_vector=J.no(J)/8 + J.derivative()/4)
+            sage: Vir = V.subalgebra([V.conformal_vector()]); Mh = V.simple_module([1/2])
+            sage: P = Mh.screening_twist(Mh.monomial(((), (-1/2,))), Vir)
+            sage: (P._sums() is not None) == (_frac_engine() is not None), P._sums() is P._sums()
+            (True, True)
+        """
+        st = self.__dict__.get('_sums_state')
+        if st is None:
+            from ._keyed_spans import _frac_engine
+            mod = _frac_engine()
+            if mod is None or self.base_ring() is not QQ:
+                st = False
+            else:
+                # E, the key ids and keys by id, the operators by id
+                st = (mod.BilinearSums_(), {}, [], {}, [])
+            self._sums_state = st
+        return st or None
+
     def _terms_raw(self, dV, n, s, xd):
         r"""
-        :meth:`_twisted_raw` by the formed states of :meth:`_terms`.
+        :meth:`_twisted_raw` by the formed states of :meth:`_terms`: one
+        call of the C++ sums (:meth:`_sums`; the terms of each key of
+        ``V`` and the products of keys registered as they are first
+        needed), else :meth:`_terms_raw_py`.
+
+        TESTS:
+
+        The C++ sums and Python agree, for the double screening twists of
+        ``W(2,3)``'s lattice on a few vectors and modes::
+
+            sage: import vertex_algebras as va
+            sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
+            sage: L = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
+            sage: Vir = L.subalgebra([L.conformal_vector()])
+            sage: v1 = L.simple_module([-1/3]).monomial(((), (-1/3,)))
+            sage: v2 = L.simple_module([1/2]).monomial(((), (1/2,)))
+            sage: P = L.simple_module([0]).double_screening_twist(v1, v2, Vir)
+            sage: T = dict(L.conformal_vector().monomial_coefficients())
+            sage: xs = [{k: 1} for w in range(3) for k in P.weight_space(w).basis_keys()]
+            sage: all(P._terms_raw(T, k, s, {m: c for (i, m), c in x.items()}) ==
+            ....:     P._terms_raw_py(T, k, s, {m: c for (i, m), c in x.items()})
+            ....:     for x in xs for s in {i for (i, m) in x} for k in range(-1, 3))
+            True
+        """
+        st = self._sums()
+        if st is None:
+            return self._terms_raw_py(dV, n, s, xd)
+        E, ids, keyof, opid, ops = st
+
+        def kid(k):
+            i = ids.get(k)
+            if i is None:
+                i = ids[k] = len(keyof)
+                keyof.append(k)
+            return i
+
+        def conv(d):
+            out = []
+            for k, c in d.items():
+                c = QQ(c)
+                out.append((kid(k), int(c.numerator()), int(c.denominator())))
+            return out
+
+        n = QQ(n)
+        num, den = int(n.numerator()), int(n.denominator())
+        a, x = conv(dV), conv(xd)
+        while True:
+            r = E.act(a, num, den, s, x)
+            if not r or r[0] not in ('terms', 'products'):
+                break
+            if r[0] == 'terms':
+                for b in r[1]:
+                    ts = []
+                    for j, c, d, w, S in self._terms(keyof[b]).get(s, ()):
+                        c = QQ(c)
+                        if d not in ZZ:
+                            raise ValueError('a shift {} of a term is not an integer'.format(d))
+                        o = opid.get(S)
+                        if o is None:
+                            o = opid[S] = len(ops)
+                            ops.append(S)
+                        ts.append((j, int(c.numerator()), int(c.denominator()), int(d), o, conv(w)))
+                    E.set_terms(b, s, ts)
+            else:
+                byop = {}
+                for t in r[1]:
+                    byop.setdefault(t[0], []).append(t)
+                for o, ts in byop.items():
+                    res = ops[o]._product_keys_many([(keyof[w], QQ((mn, md)), keyof[u])
+                                                     for _, mn, md, w, u in ts])
+                    for (_, mn, md, w, u), p in zip(ts, res):
+                        E.set_product(o, mn, md, w, u, conv(p))
+        return {(j, keyof[k]): QQ((cn, cd)) for j, k, cn, cd in r}
+
+    def _terms_raw_py(self, dV, n, s, xd):
+        r"""
+        :meth:`_twisted_raw` by the formed states of :meth:`_terms`, in
+        Python (the products cached by the intertwining operators).
 
         TESTS::
 
@@ -1498,7 +1604,7 @@ class SectorTwistedModule(VertexAlgebraModule):
             sage: Vir = V.subalgebra([V.conformal_vector()]); Mh = V.simple_module([1/2])
             sage: P = Mh.screening_twist(Mh.monomial(((), (-1/2,))), Vir)
             sage: T = dict(V.conformal_vector().monomial_coefficients()); x = {((), (1/2,)): 1}
-            sage: P._terms_raw(T, 1, 0, x) == P._twisted_raw(T, 1, 0, x)
+            sage: P._terms_raw_py(T, 1, 0, x) == P._twisted_raw(T, 1, 0, x) == P._terms_raw(T, 1, 0, x)
             True
         """
         out = {}

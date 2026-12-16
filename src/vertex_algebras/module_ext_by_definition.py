@@ -95,6 +95,7 @@ from sage.rings.rational_field import QQ
 from sage.structure.sage_object import SageObject
 
 from ._keyed_spans import KeyedSpan
+from .vertex_algebra import _gc_paused
 
 
 def _obj(c):
@@ -1208,6 +1209,7 @@ class _Ext1Equations:
         return sorted(((m, k) for m, wm in self.wM.items() if wm <= self.D
                        for k in self.NkeysAt.get(wm, ())), key=str)
 
+    @_gc_paused
     def compute(self, modulus=None, early_stop=True, keep=False):
         r"""
         The bound ``dim pi(Z) - dim pi(B)``, the equations added batch by

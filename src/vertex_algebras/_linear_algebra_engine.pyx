@@ -12,7 +12,11 @@ integer ids, coefficients engine terms ``(exponents, num, den)``:
 - :class:`Echelon` (``QQ(x...)``): a coefficient is a fraction ``(numerator,
   denominator)`` of polynomials, or (``*_lifted``) one polynomial in
   ``x_1..x_n, u_1..u_m`` with ``u_j = 1/p_j`` (:meth:`Echelon.set_subst`);
-- :class:`NFEchelon`: a polynomial in the generator ``t`` of the field.
+- :class:`NFEchelon`: a polynomial in the generator ``t`` of the field;
+- :class:`QEchelon_`, :class:`ModEchelon_` (``QQ``, ``GF(p)``): a fraction
+  of integers (the sparse phase of ``_keyed_spans._Block``);
+- :class:`BilinearSums_`: memoized sums of bilinear maps over ``QQ`` (the
+  action of ``module_twists.SectorTwistedModule``).
 
 Used by ``_keyed_spans._FracBlock`` and ``_EngineSpan``.
 
@@ -57,6 +61,17 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
     ctypedef vector[pair[uint32_t, pair[Num, Num]]] QData
     cdef cppclass QEchelon:
         QEchelon(cbool) except +_raise_error
+        void set_rank(uint32_t, int64_t)
+        void set_nlabels(uint32_t)
+        void load_row(uint32_t, const QData &, const QData &) except +_raise_error
+        vector[cbool] insert_many(const vector[QData] &, PollFn) except +_raise_error
+        double fill(int64_t)
+        vector[pair[uint32_t, pair[QData, QData]]] rows() except +_raise_error
+        vector[uint32_t] keys() except +_raise_error
+        vector[pair[uint32_t, QData]] row_list() except +_raise_error
+        vector[cbool] done
+    cdef cppclass ModEchelon:
+        ModEchelon(cbool, uint64_t) except +_raise_error
         void set_rank(uint32_t, int64_t)
         void set_nlabels(uint32_t)
         void load_row(uint32_t, const QData &, const QData &) except +_raise_error
@@ -256,6 +271,359 @@ cdef class QEchelon_:
         cdef size_t i
         return [(r[i].first, _q_out(r[i].second.first), _q_out(r[i].second.second))
                 for i in range(r.size())]
+
+
+cdef class ModEchelon_:
+    r"""
+    A sparse reduced echelon form over `\GF{p}`, ``p`` a prime below
+    `2^{63}` (FLINT ``nmod``): :class:`QEchelon_` over a prime field (the
+    sparse phase of ``_keyed_spans._Block`` over ``GF(p)``).  Vectors are
+    lists of ``(key id, numerator, denominator)`` (Python integers; the
+    denominator must be a unit modulo ``p``); output coefficients are
+    ``(key id, value, 1)`` with ``0 <= value < p``.  The caller checks
+    that ``p`` is prime.
+
+    EXAMPLES::
+
+        sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+        sage: E = ModEchelon_(True, 7); E.set_ranks([(0, 0), (1, 1), (2, 2)])
+        sage: E.insert_many([[(0, 1, 1), (1, 2, 1)], [(0, 2, 1), (1, 4, 1)], [(1, 1, 3), (2, 1, 1)]])
+        [True, False, True]
+        sage: E.rows()          # as QEchelon_, modulo 7: 1/2 = 4, -1/6 = 1
+        [(1, [(0, 4, 1), (1, 1, 1)], [(0, 4, 1)]), (2, [(0, 1, 1), (2, 1, 1)], [(0, 1, 1), (1, 1, 1)])]
+        sage: E.fill(3), E.keys(), E.row_list()[0]
+        (0.7, [0, 1, 2], (1, [(0, 4, 1), (1, 1, 1)]))
+        sage: E.insert_many([[(3, 7, 1)], [(3, -1, 1)], [(4, 2**70, 2**65 + 1)]])
+        [False, True, True]
+        sage: E.set_nlabels(9); E.load_row(5, [(5, 1, 1)], [(9, 1, 1)]); E.insert_many([[(5, 3, 1)]])
+        [False]
+        sage: E.done()
+        [False]
+
+    TESTS::
+
+        sage: ModEchelon_(False, 7).insert_many([[(0, 1, 7)]])
+        Traceback (most recent call last):
+        ...
+        ValueError: denominator divisible by the modulus
+        sage: ModEchelon_(False, 1)
+        Traceback (most recent call last):
+        ...
+        ValueError: ModFld: modulus out of range
+        sage: E = ModEchelon_(False, 2**61 - 1); E.insert_many([[(0, -1, 1), (1, 2**61, 1)]]); E.rows()
+        [True]
+        [(1, [(0, 2305843009213693950, 1), (1, 1, 1)], [])]
+    """
+    cdef ModEchelon *e
+
+    def __cinit__(self, bint combos, p):
+        self.e = new ModEchelon(combos, <uint64_t>int(p))
+
+    def __dealloc__(self):
+        del self.e
+
+    def set_ranks(self, ranks):
+        """
+        As :meth:`QEchelon_.set_ranks`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(False, 5); E.set_ranks([(0, 1), (1, 0)])
+            sage: E.insert_many([[(0, 1, 1), (1, 1, 1)]]); E.rows()[0][0]
+            [True]
+            0
+        """
+        for k, r in ranks:
+            self.e.set_rank(k, r)
+
+    def set_nlabels(self, n):
+        """
+        As :meth:`QEchelon_.set_nlabels`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(True, 5); E.set_nlabels(5)
+            sage: E.insert_many([[(0, 2, 1)]]); E.rows()
+            [True]
+            [(0, [(0, 1, 1)], [(5, 3, 1)])]
+        """
+        self.e.set_nlabels(n)
+
+    def load_row(self, p, row, combo):
+        """
+        As :meth:`QEchelon_.load_row`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(True, 5); E.load_row(0, [(0, 1, 1)], [(0, 1, 1)]); E.rows()
+            [(0, [(0, 1, 1)], [(0, 1, 1)])]
+        """
+        self.e.load_row(p, _q_in(row), _q_in(combo))
+
+    def insert_many(self, vecs):
+        """
+        As :meth:`QEchelon_.insert_many`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: ModEchelon_(False, 3).insert_many([[(0, 1, 2)], [(0, 3, 1)], [(1, 4, 1)]])
+            [True, False, True]
+        """
+        cdef vector[QData] vs
+        for v in vecs:
+            vs.push_back(_q_in(v))
+        return list(self.e.insert_many(vs, <PollFn>_poll))
+
+    def done(self):
+        """
+        As :meth:`QEchelon_.done`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(False, 3); _ = E.insert_many([[(0, 1, 1)], [(0, 2, 1)]]); E.done()
+            [True, False]
+        """
+        return list(self.e.done)
+
+    def fill(self, ncols):
+        """
+        As :meth:`QEchelon_.fill`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(True, 3); _ = E.insert_many([[(0, 1, 1), (1, 1, 1)]]); E.fill(2)
+            1.0
+        """
+        return self.e.fill(ncols)
+
+    def keys(self):
+        """
+        As :meth:`QEchelon_.keys`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(False, 3); _ = E.insert_many([[(3, 2, 1), (4, 1, 1)], [(7, 1, 1)]]); E.keys()
+            [3, 4, 7]
+        """
+        return list(self.e.keys())
+
+    def row_list(self):
+        """
+        As :meth:`QEchelon_.row_list`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(True, 3); _ = E.insert_many([[(3, 2, 1), (4, 1, 1)]]); E.row_list()
+            [(4, [(3, 2, 1), (4, 1, 1)])]
+        """
+        cdef vector[pair[uint32_t, QData]] r = self.e.row_list()
+        cdef size_t i
+        return [(r[i].first, _q_out(r[i].second)) for i in range(r.size())]
+
+    def rows(self):
+        """
+        As :meth:`QEchelon_.rows`.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(True, 3); _ = E.insert_many([[(3, 2, 1), (4, 1, 1)]]); E.rows()
+            [(4, [(3, 2, 1), (4, 1, 1)], [(0, 1, 1)])]
+        """
+        cdef vector[pair[uint32_t, pair[QData, QData]]] r = self.e.rows()
+        cdef size_t i
+        return [(r[i].first, _q_out(r[i].second.first), _q_out(r[i].second.second))
+                for i in range(r.size())]
+
+
+cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
+    cdef cppclass ProdKey:
+        uint32_t op, w, u
+        int64_t num, den
+    ctypedef vector[pair[pair[uint32_t, uint32_t], pair[Num, Num]]] SumData
+    ctypedef vector[pair[pair[pair[uint32_t, uint32_t], int64_t], pair[pair[Num, Num], QData]]] TermData
+    cdef cppclass BilinearSums:
+        BilinearSums() except +_raise_error
+        cbool has_terms(uint32_t, uint32_t)
+        void set_terms(uint32_t, uint32_t, const TermData &) except +_raise_error
+        void set_product(uint32_t, int64_t, int64_t, uint32_t, uint32_t, const QData &) except +_raise_error
+        size_t memo_size()
+        int act(const QData &, int64_t, int64_t, uint32_t, const QData &, SumData &, PollFn) except +_raise_error
+        vector[uint32_t] missing_terms
+        vector[ProdKey] missing_products
+
+
+cdef class BilinearSums_:
+    r"""
+    Memoized sums of bilinear maps over `\QQ` (FLINT ``fmpq``): the terms
+    of a sector-twisted module (``module_twists.SectorTwistedModule``).
+    For a key ``b`` and a sector ``s`` the caller registers the TERMS ``(j,
+    c, d, op, w)`` (:meth:`set_terms`) and the products ``op(w')_(m) u`` of
+    keys (:meth:`set_product`); :meth:`act` gives the sum over ``b`` in
+    ``dV``, the terms of ``(b, s)``, ``w'`` in ``w`` and ``u`` in ``x`` of
+    ``dV[b] c w[w'] x[u] op(w')_(n - d) u`` in sector ``j``.  Keys and
+    operators are integer ids, coefficients ``(key, numerator,
+    denominator)``, modes ``n = num / den``, ``d`` integers.
+
+    EXAMPLES:
+
+    One term ``(j, c, d, op, w) = (1, 2, 1, 0, 3 e_5 + e_6)`` of ``(b,
+    s) = (7, 0)``; the products of ``e_5`` and ``e_6`` with ``e_9`` at
+    the mode ``1/2 - 1``::
+
+        sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+        sage: E = BilinearSums_()
+        sage: E.act([(7, 1, 1)], 1, 2, 0, [(9, 1, 1)])
+        ('terms', [7])
+        sage: E.set_terms(7, 0, [(1, 2, 1, 1, 0, [(5, 3, 1), (6, 1, 1)])])
+        sage: E.act([(7, 1, 1)], 1, 2, 0, [(9, 1, 1)])
+        ('products', [(0, -1, 2, 5, 9), (0, -1, 2, 6, 9)])
+        sage: E.set_product(0, -1, 2, 5, 9, [(4, 1, 3)]); E.set_product(0, -1, 2, 6, 9, [(4, -1, 1), (8, 1, 1)])
+        sage: E.act([(7, 1, 1)], 1, 2, 0, [(9, 1, 1)])       # 2 (3 (e_4/3) + (-e_4 + e_8)) = 2 e_8
+        [(1, 8, 2, 1)]
+        sage: E.act([(7, -1, 2)], 1, 2, 0, [(9, 3, 1)]), E.memo_size(), E.has_terms(7, 0), E.has_terms(7, 1)
+        ([(1, 8, -3, 1)], 2, True, False)
+        sage: E.act([(7, 1, 1)], 1, 2, 1, [(9, 1, 1)])      # no terms in sector 1
+        ('terms', [7])
+        sage: E.set_terms(7, 1, []); E.act([(7, 1, 1)], 1, 2, 1, [(9, 1, 1)])
+        []
+
+    TESTS:
+
+    Random terms and products with assorted denominators (the common
+    denominator of the sum is raised as needed) against the sum in
+    Python::
+
+        sage: set_random_seed(3)
+        sage: def rq(): return QQ.random_element(30, 12)
+        sage: def rvec(n, keys): return {k: rq() for k in sample(keys, n)}
+        sage: E = BilinearSums_(); P = {}; T = {}
+        sage: def data(v): return [(k, int(c.numerator()), int(c.denominator())) for k, c in v.items()]
+        sage: for b in range(4):
+        ....:     T[b] = [(randint(0, 2), rq(), randint(-1, 1), randint(0, 1), rvec(3, range(10))) for _ in range(3)]
+        ....:     E.set_terms(b, 0, [(j, int(c.numerator()), int(c.denominator()), d, o, data(w))
+        ....:                        for j, c, d, o, w in T[b]])
+        sage: dV, x, n = rvec(3, range(4)), rvec(2, range(20, 25)), QQ(5/2)
+        sage: while True:
+        ....:     r = E.act(data(dV), 5, 2, 0, data(x))
+        ....:     if not r or r[0] != 'products':
+        ....:         break
+        ....:     for o, mn, md, w, u in r[1]:
+        ....:         P[o, QQ((mn, md)), w, u] = v = rvec(randint(0, 4), range(30, 40))
+        ....:         E.set_product(o, mn, md, w, u, data(v))
+        sage: ref = {}
+        sage: for b, cb in dV.items():
+        ....:     for j, c, d, o, w in T[b]:
+        ....:         for wk, cw in w.items():
+        ....:             for u, cu in x.items():
+        ....:                 for k, v in P.get((o, n - d, wk, u), {}).items():
+        ....:                     ref[j, k] = ref.get((j, k), 0) + cb * c * cw * cu * v
+        sage: {(j, k): QQ((a, b)) for j, k, a, b in r} == {k: v for k, v in ref.items() if v}
+        True
+    """
+    cdef BilinearSums *e
+
+    def __cinit__(self):
+        self.e = new BilinearSums()
+
+    def __dealloc__(self):
+        del self.e
+
+    def has_terms(self, b, s):
+        """
+        Whether the terms of ``(b, s)`` are registered.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+            sage: BilinearSums_().has_terms(0, 0)
+            False
+        """
+        return self.e.has_terms(b, s)
+
+    def set_terms(self, b, s, terms):
+        """
+        Register the terms of ``(b, s)``: tuples ``(j, cnum, cden, d, op,
+        w)``, ``w`` a list ``(key, numerator, denominator)``.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+            sage: E = BilinearSums_(); E.set_terms(0, 0, [(1, 1, 0, 0, 0, [])])
+            Traceback (most recent call last):
+            ...
+            ValueError: zero denominator
+        """
+        cdef TermData td
+        cdef pair[pair[pair[uint32_t, uint32_t], int64_t], pair[pair[Num, Num], QData]] t
+        for j, cn, cd, d, op, w in terms:
+            t.first.first.first = j
+            t.first.first.second = op
+            t.first.second = d
+            _num_in(t.second.first.first, cn)
+            _num_in(t.second.first.second, cd)
+            t.second.second = _q_in(w)
+            td.push_back(t)
+        self.e.set_terms(b, s, td)
+
+    def set_product(self, op, num, den, w, u, val):
+        """
+        Register the product ``op(w)_(num/den) u`` (``val``: a list ``(key,
+        numerator, denominator)``).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+            sage: E = BilinearSums_(); E.set_product(0, 1, 1, 2, 3, []); E.memo_size()
+            1
+        """
+        self.e.set_product(op, num, den, w, u, _q_in(val))
+
+    def memo_size(self):
+        """
+        The number of products registered.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+            sage: BilinearSums_().memo_size()
+            0
+        """
+        return self.e.memo_size()
+
+    def act(self, dV, num, den, s, x):
+        """
+        The sum (see the class): a list ``(j, key, numerator,
+        denominator)``, or ``('terms', [b, ...])`` / ``('products', [(op,
+        num, den, w, u), ...])`` when terms or products are missing.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+            sage: BilinearSums_().act([], 0, 1, 0, [])
+            []
+        """
+        cdef SumData out
+        cdef QData a = _q_in(dV), b = _q_in(x)
+        cdef int r = self.e.act(a, num, den, s, b, out, <PollFn>_poll)
+        cdef size_t i
+        if r == 1:
+            return ('terms', list(self.e.missing_terms))
+        if r == 2:
+            return ('products', [(self.e.missing_products[i].op, self.e.missing_products[i].num,
+                                  self.e.missing_products[i].den, self.e.missing_products[i].w,
+                                  self.e.missing_products[i].u)
+                                 for i in range(self.e.missing_products.size())])
+        return [(out[i].first.first, out[i].first.second, _num_out(out[i].second.first),
+                 _num_out(out[i].second.second)) for i in range(out.size())]
 
 
 cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
