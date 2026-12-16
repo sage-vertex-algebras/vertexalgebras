@@ -725,6 +725,8 @@ class FieldEchelon {
         o.erase(std::unique(o.begin(), o.end()), o.end());
         return o;
     }
+    // the pivots in insertion order
+    std::vector<uint32_t> pivots() const { return S.pivot_order; }
     // the rows without their combos: (pivot, row), pivots in insertion order
     std::vector<std::pair<uint32_t, QData>> row_list() const {
         std::vector<std::pair<uint32_t, QData>> o;

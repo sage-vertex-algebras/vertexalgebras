@@ -1885,11 +1885,29 @@ class _Block:
             (True, True, False)
             sage: B.pivots()
             [3, 2]
+
+        TESTS:
+
+        Rows kept in C++ (over ``QQ`` and ``GF(p)``) give the same pivots
+        without converting the rows::
+
+            sage: from vertex_algebras._keyed_spans import _frac_engine
+            sage: for K in [QQ, GF(7)]:
+            ....:     B = _Block(K, key_order=lambda k: -k); _ = B.insert_many([{2*i: 1, 2*i + 1: 2} for i in range(60)])
+            ....:     assert _frac_engine() is None or B._qstate is not None
+            ....:     ps = B.pivots()
+            ....:     assert _frac_engine() is None or 'view' not in B._qstate
+            ....:     B._sync_q(); assert ps == B.pivots() == list(range(0, 120, 2))
         """
         if self._dense:
             self._echelon()
             return [self._cols[j] for j in self._pivcols]
-        ps = list(self._rows_ro)
+        q = self._qstate
+        if q is not None:           # rows in C++: no conversion of the rows
+            keyof = q['keyof']
+            ps = [keyof[p] for p in q['E'].pivots()]
+        else:
+            ps = list(self._rows_ro)
         if self._key_order is not None:
             ps.sort(key=self._key_order, reverse=True)
         return ps

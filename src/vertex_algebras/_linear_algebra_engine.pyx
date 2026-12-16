@@ -69,6 +69,7 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         vector[pair[uint32_t, pair[QData, QData]]] rows() except +_raise_error
         vector[uint32_t] keys() except +_raise_error
         vector[pair[uint32_t, QData]] row_list() except +_raise_error
+        vector[uint32_t] pivots()
         vector[cbool] done
     cdef cppclass ModEchelon:
         ModEchelon(cbool, uint64_t) except +_raise_error
@@ -80,6 +81,7 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         vector[pair[uint32_t, pair[QData, QData]]] rows() except +_raise_error
         vector[uint32_t] keys() except +_raise_error
         vector[pair[uint32_t, QData]] row_list() except +_raise_error
+        vector[uint32_t] pivots()
         vector[cbool] done
 
 
@@ -241,6 +243,19 @@ cdef class QEchelon_:
             [3, 4, 7]
         """
         return list(self.e.keys())
+
+    def pivots(self):
+        """
+        The pivot key ids, in insertion order (without converting the
+        rows).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import QEchelon_
+            sage: E = QEchelon_(False); _ = E.insert_many([[(3, 2, 1), (4, -1, 5)], [(7, 1, 1)], [(3, 1, 1)]]); E.pivots()
+            [4, 7, 3]
+        """
+        return list(self.e.pivots())
 
     def row_list(self):
         """
@@ -413,6 +428,19 @@ cdef class ModEchelon_:
             [3, 4, 7]
         """
         return list(self.e.keys())
+
+    def pivots(self):
+        """
+        The pivot key ids, in insertion order (without converting the
+        rows).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import ModEchelon_
+            sage: E = ModEchelon_(False, 5); _ = E.insert_many([[(3, 2, 1), (4, 1, 1)], [(7, 1, 1)], [(3, 1, 1)]]); E.pivots()
+            [4, 7, 3]
+        """
+        return list(self.e.pivots())
 
     def row_list(self):
         """
