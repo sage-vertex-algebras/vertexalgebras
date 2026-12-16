@@ -1541,10 +1541,47 @@ class SectorTwistedModule(VertexAlgebraModule):
             ....:     for x in xs for s in {i for (i, m) in x} for k in range(-1, 3))
             True
         """
-        st = self._sums()
-        if st is None:
+        if self._sums() is None:
             return self._terms_raw_py(dV, n, s, xd)
-        E, ids, keyof, opid, ops = st
+        return self._terms_raw_many([(dV, n, s, xd)])[0]
+
+    def _terms_raw_many(self, jobs):
+        r"""
+        :meth:`_terms_raw` for many ``(dV, n, s, xd)`` at once: the C++
+        sums of all jobs in one call (in the session's threads,
+        :class:`~vertex_algebras.vertex_algebra.VertexAlgebraParallelism`),
+        then the missing terms and the missing products of all of them in
+        one batch (per intertwining operator: one threaded engine call),
+        repeated until every job is done.  Needs the C++ sums
+        (:meth:`_sums`).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
+            sage: L = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
+            sage: Vir = L.subalgebra([L.conformal_vector()])
+            sage: v1 = L.simple_module([-1/3]).monomial(((), (-1/3,)))
+            sage: v2 = L.simple_module([1/2]).monomial(((), (1/2,)))
+            sage: P = L.simple_module([0]).double_screening_twist(v1, v2, Vir)
+            sage: T = dict(L.conformal_vector().monomial_coefficients())
+            sage: jobs = [(T, k, i, {m: 1}) for w in range(3) for (i, m) in P.weight_space(w).basis_keys()
+            ....:         for k in range(-1, 3)]
+            sage: P._sums() is None or P._terms_raw_many(jobs) == [P._terms_raw_py(*j) for j in jobs]
+            True
+
+        With two threads, the same (also the order of each dict)::
+
+            sage: from vertex_algebras.vertex_algebra import VertexAlgebraParallelism
+            sage: P2 = L.simple_module([0]).double_screening_twist(v1, v2, Vir)
+            sage: P2 is P
+            True
+            sage: if P._sums() is not None:
+            ....:     r1 = P._terms_raw_many(jobs); VertexAlgebraParallelism().set(2)
+            ....:     r2 = P._terms_raw_many(jobs); VertexAlgebraParallelism().reset()
+            ....:     assert r1 == r2 and all(list(x) == list(y) for x, y in zip(r1, r2))
+        """
+        E, ids, keyof, opid, ops = self._sums()
 
         def kid(k):
             i = ids.get(k)
@@ -1560,36 +1597,53 @@ class SectorTwistedModule(VertexAlgebraModule):
                 out.append((kid(k), int(c.numerator()), int(c.denominator())))
             return out
 
-        n = QQ(n)
-        num, den = int(n.numerator()), int(n.denominator())
-        a, x = conv(dV), conv(xd)
-        while True:
-            r = E.act(a, num, den, s, x)
-            if not r or r[0] not in ('terms', 'products'):
-                break
-            if r[0] == 'terms':
-                for b in r[1]:
-                    ts = []
-                    for j, c, d, w, S in self._terms(keyof[b]).get(s, ()):
-                        c = QQ(c)
-                        if d not in ZZ:
-                            raise ValueError('a shift {} of a term is not an integer'.format(d))
-                        o = opid.get(S)
-                        if o is None:
-                            o = opid[S] = len(ops)
-                            ops.append(S)
-                        ts.append((j, int(c.numerator()), int(c.denominator()), int(d), o, conv(w)))
-                    E.set_terms(b, s, ts)
-            else:
-                byop = {}
-                for t in r[1]:
-                    byop.setdefault(t[0], []).append(t)
-                for o, ts in byop.items():
-                    res = ops[o]._product_keys_many([(keyof[w], QQ((mn, md)), keyof[u])
-                                                     for _, mn, md, w, u in ts])
-                    for (_, mn, md, w, u), p in zip(ts, res):
-                        E.set_product(o, mn, md, w, u, conv(p))
-        return {(j, keyof[k]): QQ((cn, cd)) for j, k, cn, cd in r}
+        from .vertex_algebra import _nproc
+        nthreads = _nproc()
+        aid, dVs = {}, []                   # each dV converted once
+        keep = []                           # the dicts behind the ids
+        calls = []
+        for dV, n, s, xd in jobs:
+            a = aid.get(id(dV))
+            if a is None:
+                a = aid[id(dV)] = len(dVs)
+                dVs.append(conv(dV))
+                keep.append(dV)
+            n = QQ(n)
+            calls.append((a, int(n.numerator()), int(n.denominator()), s, conv(xd)))
+        res = [None] * len(jobs)
+        todo = list(range(len(jobs)))
+        while todo:
+            out, terms, prods = E.act_many(dVs, [calls[q] for q in todo], nthreads)
+            again = []
+            for q, r in zip(todo, out):
+                if r is None:
+                    again.append(q)
+                else:
+                    res[q] = r
+            if again and not terms and not prods:
+                raise RuntimeError('the twisted sums made no progress')
+            for b, s in terms:
+                ts = []
+                for j, c, d, w, S in self._terms(keyof[b]).get(s, ()):
+                    c = QQ(c)
+                    if d not in ZZ:
+                        raise ValueError('a shift {} of a term is not an integer'.format(d))
+                    o = opid.get(S)
+                    if o is None:
+                        o = opid[S] = len(ops)
+                        ops.append(S)
+                    ts.append((j, int(c.numerator()), int(c.denominator()), int(d), o, conv(w)))
+                E.set_terms(b, s, ts)
+            byop = {}
+            for t in prods:
+                byop.setdefault(t[0], []).append(t)
+            for o, ts in byop.items():
+                out = ops[o]._product_keys_many([(keyof[w], QQ((mn, md)), keyof[u])
+                                                 for _, mn, md, w, u in ts])
+                for (_, mn, md, w, u), x in zip(ts, out):
+                    E.set_product(o, mn, md, w, u, conv(x))
+            todo = again
+        return [{(j, keyof[k]): QQ((cn, cd)) for j, k, cn, cd in r} for r in res]
 
     def _terms_raw_py(self, dV, n, s, xd):
         r"""
@@ -1692,6 +1746,78 @@ class SectorTwistedModule(VertexAlgebraModule):
         if len(dV) <= self._ITERATE_MIN:
             return VertexAlgebraModule._action_raw(self, dA, n, dM)
         return self._action_on(dV, n, dM)
+
+    def _action_raw_batch(self, els, vecs, tasks):
+        r"""
+        ``[els[e]_(n) vecs[v] for (e, n, v) in tasks]`` (raw dicts over
+        ``W`` and ``self``) at once: each element lifted to ``V`` as a
+        whole, the action of ``V`` on the sectors by their batches, and
+        the twisted terms by :meth:`_terms_raw_many` (the products of all
+        tasks in one threaded batch); a lift of more than
+        ``_ITERATE_MIN`` monomials by :meth:`_action_on`.  ``None``
+        without the C++ sums.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: J = va.Lattice(QQ, matrix([[12]])).J(0)
+            sage: L = va.Lattice(QQ, matrix([[12]]), conformal_vector=J.no(J)/24 + J.derivative()/12)
+            sage: Vir = L.subalgebra([L.conformal_vector()])
+            sage: v1 = L.simple_module([-1/3]).monomial(((), (-1/3,)))
+            sage: v2 = L.simple_module([1/2]).monomial(((), (1/2,)))
+            sage: P = L.simple_module([0]).double_screening_twist(v1, v2, Vir)
+            sage: T = Vir.gen(0); els = [dict(T.monomial_coefficients()), dict(T.nproduct(T, -1).monomial_coefficients())]
+            sage: vecs = [{k: 1} for w in range(3) for k in P.weight_space(w).basis_keys()] + [{}]
+            sage: tasks = [(e, n, v) for e in range(2) for n in range(-1, 4) for v in range(len(vecs))]
+            sage: r = P._action_raw_batch(els, vecs, tasks)
+            sage: r is None or r == [P._action_raw(els[e], n, vecs[v]) for e, n, v in tasks]
+            True
+        """
+        if self._sums() is None:
+            return None
+        dVs = []
+        for el in els:
+            dV = {}
+            for a, ca in el.items():
+                _add(dV, self._lift(a), ca)
+            dVs.append(dV)
+        secs = {}                    # per sector: the parts and the jobs
+        plan = []
+        for e, n, v in tasks:
+            dV = dVs[e]
+            if len(dV) > self._ITERATE_MIN:
+                plan.append(self._action_on(dV, n, vecs[v]))
+                continue
+            by_sector = {}
+            for m, cm in vecs[v].items():
+                by_sector.setdefault(m[0], {})[m[1]] = cm
+            parts = []
+            for s, xd in by_sector.items():
+                sec = secs.setdefault(s, ([], []))
+                parts.append((s, len(sec[0])))
+                sec[0].append((e, n, xd))
+            plan.append(parts)
+        acted = {}
+        for s, (jobs, _) in secs.items():
+            S = self._sectors[s]
+            r = S._action_raw_batch(dVs, [xd for _, _, xd in jobs],
+                                    [(e, n, k) for k, (e, n, _) in enumerate(jobs)]) if jobs else []
+            if r is None:
+                r = [S._action_raw(dVs[e], n, xd) for e, n, xd in jobs]
+            tw = self._terms_raw_many([(dVs[e], n, s, xd) for e, n, xd in jobs])
+            acted[s] = (r, tw)
+        out = []
+        for x in plan:
+            if isinstance(x, dict):
+                out.append(x)
+                continue
+            o = {}
+            for s, k in x:
+                r, tw = acted[s]
+                _add(o, {(s, key): c for key, c in r[k].items()}, 1)
+                _add(o, tw[k], 1)
+            out.append(o)
+        return out
 
     def _nmax_key(self, a, m):
         r"""

@@ -69,9 +69,12 @@ change.
   batches; `ext1_up_to(..., algorithm='definition')` and
   `invariant_forms_up_to` also pause Python's cyclic garbage collector.
   For the W(2, 3) projectives: the invariant forms of P(5) in weights <= 7
-  in 75 s instead of 8 minutes, Ext^1(P(1), W(2)) modulo a prime in 5
-  minutes instead of 41 (with the faster pivots of spans and the
-  memoized grades of lattice modules).
+  in 75 s instead of 8 minutes, Ext^1(P(1), W(2)) modulo a prime in under
+  4 minutes instead of 41 (with the faster pivots of spans and the
+  memoized grades of lattice modules). `ext1_up_to(...,
+  algorithm='definition')` computes the action of each generator on the
+  window at once; screening twists compute such batches of actions in
+  threads (`VertexAlgebraParallelism`).
 
 ## [0.1.0a6] - 2026-11-30
 

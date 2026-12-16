@@ -283,6 +283,31 @@ class _Keys:
         """
         return self.X._action_raw(el, p, {k: QQ(1)})
 
+    def act_many(self, el, tasks):
+        r"""
+        ``[el_(p) k for (p, k, tw) in tasks]``: in one batch of the module
+        (``_action_raw_batch``) if it has one, else by :meth:`act`.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Keys
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); M = V.verma_module(1/16)
+            sage: a = _Keys(M, 0, 3); L = dict(V.gen('L').monomial_coefficients())
+            sage: tasks = [(p, k, None) for k in a.weights for p in range(-1, 3)]
+            sage: a.act_many(L, tasks) == [a.act(L, p, k, None) for p, k, _ in tasks]
+            True
+        """
+        vi, vecs = {}, []
+        for _, k, _ in tasks:
+            if k not in vi:
+                vi[k] = len(vecs)
+                vecs.append({k: QQ(1)})
+        r = self.X._action_raw_batch([el], vecs, [(0, p, vi[k]) for p, k, _ in tasks]) if tasks else []
+        if r is None:
+            return [self.act(el, p, k, tw) for p, k, tw in tasks]
+        return [{a: c for a, c in d.items() if c} for d in r]
+
 
 class _Coords:
     r"""
@@ -366,6 +391,68 @@ class _Coords:
         if not r:
             return {}
         return self.coords(r, tw)
+
+    def act_many(self, el, tasks):
+        r"""
+        ``[el_(p) k for (p, k, tw) in tasks]`` in coordinates: the actions
+        on the ambient basis keys not yet cached in one batch of the
+        ambient module (if it has one), the coordinates per target weight
+        in one matrix product.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Coords
+            sage: V = va.Virasoro(QQ, 1/2, conformal_vector='L'); L = V.gen('L')
+            sage: M = V.verma_module(0); N = M.submodule([L.mode(M.highest_weight_vector(), -1)])
+            sage: a = _Coords(N, 0, 4); b = _Coords(N, 0, 4); el = dict(L.monomial_coefficients())
+            sage: tasks = [(p, k, a.weights[k] + 1 - p) for k in a.weights for p in range(-1, 3)
+            ....:          if 1 <= a.weights[k] + 1 - p <= 4]
+            sage: a.act_many(el, tasks) == [b.act(el, p, k, tw) for p, k, tw in tasks]
+            True
+        """
+        cache = self._amb_cache
+        need = {}
+        for p, k, _ in tasks:
+            for a in self.vec[k]:
+                t = (id(el), p, a)
+                if t not in cache:
+                    need[t] = None
+        need = list(need)
+        if need:
+            vi, vecs = {}, []
+            for _, _, a in need:
+                if a not in vi:
+                    vi[a] = len(vecs)
+                    vecs.append({a: QQ(1)})
+            r = self.amb._action_raw_batch([el], vecs, [(0, p, vi[a]) for _, p, a in need])
+            if r is None:
+                r = [self.amb._action_raw(el, p, {a: QQ(1)}) for _, p, a in need]
+            for t, x in zip(need, r):
+                cache[t] = {a: c for a, c in x.items() if c}
+        amb = []
+        bytw = {}
+        for q, (p, k, tw) in enumerate(tasks):
+            r = {}
+            for a, c in self.vec[k].items():
+                _add(r, cache[(id(el), p, a)], c)
+            amb.append(r)
+            if r:
+                bytw.setdefault(tw, []).append(q)
+        out = [{} for _ in tasks]
+        for tw, qs in bytw.items():
+            pcols, Sinv = self.solver[tw]
+            ci = {c: j for j, c in enumerate(pcols)}
+            ent = {}
+            for i, q in enumerate(qs):
+                for a, c in amb[q].items():
+                    j = ci.get(a)
+                    if j is not None:
+                        ent[(i, j)] = c
+            X = matrix(QQ, len(qs), len(pcols), ent, sparse=True).dense_matrix() * Sinv
+            for i, q in enumerate(qs):
+                out[q] = {(tw, j): c for j, c in enumerate(X.row(i)) if c}
+        return out
 
 
 def _adapter(X, lo, cap):
@@ -489,6 +576,7 @@ class _Ext1Equations:
         for k, w in self.wN.items():
             self.NkeysAt.setdefault(w, []).append(k)
         self._A_el, self._actM, self._actN = {}, {}, {}
+        self._tables = {}
         self._ope, self._brackets = {}, {}
         self.counts = dict(comm=0, comm_dropped=0, rel=0, rel_dropped=0)
         self._reset()
@@ -650,7 +738,10 @@ class _Ext1Equations:
                 r = {} if not c else {x: c * y for x, y in
                                       self._act(side, ((i, 0),), p - a, k).items()}
             else:
-                r = ad.act(self._el(key), p, k, tw)
+                self._table(side, key[0][0])
+                r = cache.get(t)
+                if r is None:
+                    r = ad.act(self._el(key), p, k, tw)
         else:
             A, B = key[:1], key[1:]
             hA, hB = self.h[A[0][0]] + A[0][1], self._hkey(B)
@@ -675,6 +766,44 @@ class _Ext1Equations:
             r = out
         cache[t] = r
         return r
+
+    def _table(self, side, i):
+        r"""
+        Fill the cache of :meth:`_act` with the action of the generator
+        ``i`` by all its modes on all basis keys of ``M`` or ``N``
+        (``side``) up to the cap, in one batch of the module (its products
+        computed together, by threads where the module's engine has
+        them).  Its size: ``self._tables[(side, i)] = (entries,
+        nonzero coefficients)``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 4, 6, 2, [])
+            sage: e._table('M', 0); e._tables
+            {('M', 0): (60, 68)}
+            sage: all(e._actM[(((0, 0),), p, k)] == M._action_raw(e._el(((0, 0),)), p, {k: 1})
+            ....:     for (_, p, k) in e._actM)
+            True
+        """
+        if (side, i) in self._tables:
+            return
+        ad, wts = (self.Ma, self.wM) if side == 'M' else (self.Na, self.wN)
+        cache = self._actM if side == 'M' else self._actN
+        key, h = ((i, 0),), self.h[i]
+        tasks = []
+        for k, w in wts.items():
+            for p in range((w + h - 1 - self.cap).ceil(), (w + h - 1 - self.wmin).floor() + 1):
+                tasks.append((p, k, w + h - p - 1))
+        res = ad.act_many(self._el(key), tasks)
+        nnz = 0
+        for (p, k, _), r in zip(tasks, res):
+            cache.setdefault((key, p, k), r)
+            nnz += len(r)
+        self._tables[(side, i)] = (len(tasks), nnz)
+        self._say('action table', side, i, len(tasks), 'entries', nnz, 'nonzero')
 
     # f-parts: symbolic ({unknown: N-vector}) or, after the reduction (``_num``),
     # numeric in the parameters of the cocycles left ({N-key: array mod p})

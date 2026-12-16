@@ -520,6 +520,10 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         int64_t num, den
     ctypedef vector[pair[pair[uint32_t, uint32_t], pair[Num, Num]]] SumData
     ctypedef vector[pair[pair[pair[uint32_t, uint32_t], int64_t], pair[pair[Num, Num], QData]]] TermData
+    cdef cppclass BSJob "vae::BilinearSums::Job":
+        uint32_t a, s
+        int64_t num, den
+        QData x
     cdef cppclass BilinearSums:
         BilinearSums() except +_raise_error
         cbool has_terms(uint32_t, uint32_t)
@@ -527,7 +531,10 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         void set_product(uint32_t, int64_t, int64_t, uint32_t, uint32_t, const QData &) except +_raise_error
         size_t memo_size()
         int act(const QData &, int64_t, int64_t, uint32_t, const QData &, SumData &, PollFn) except +_raise_error
+        void act_many(const vector[QData] &, const vector[BSJob] &, int, PollFn, vector[int] &,
+                      vector[SumData] &) except +_raise_error nogil
         vector[uint32_t] missing_terms
+        vector[pair[uint32_t, uint32_t]] missing_terms_many
         vector[ProdKey] missing_products
 
 
@@ -694,6 +701,85 @@ cdef class BilinearSums_:
                                  for i in range(self.e.missing_products.size())])
         return [(out[i].first.first, out[i].first.second, _num_out(out[i].second.first),
                  _num_out(out[i].second.second)) for i in range(out.size())]
+
+    def act_many(self, dVs, jobs, int nthreads=1):
+        """
+        :meth:`act` for many jobs ``(a, num, den, s, x)`` (``dV = dVs[a]``)
+        at once, in ``nthreads`` threads: ``(results, terms, products)``
+        with ``results[k]`` the sum of job ``k`` (a list as :meth:`act`'s)
+        or ``None`` if something it needs is missing, ``terms`` the
+        missing ``(b, s)`` and ``products`` the missing products of all
+        jobs, each once, in the order of the jobs.  The results do not
+        depend on ``nthreads``.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import BilinearSums_
+            sage: E = BilinearSums_()
+            sage: dVs = [[(7, 1, 1)]]; jobs = [(0, 1, 2, 0, [(9, 1, 1)]), (0, 3, 2, 0, [(9, 2, 1)])]
+            sage: E.act_many(dVs, jobs)
+            ([None, None], [(7, 0)], [])
+            sage: E.set_terms(7, 0, [(1, 2, 1, 1, 0, [(5, 3, 1), (6, 1, 1)])])
+            sage: r, t, P = E.act_many(dVs, jobs); r, t, P
+            ([None, None], [], [(0, -1, 2, 5, 9), (0, -1, 2, 6, 9), (0, 1, 2, 5, 9), (0, 1, 2, 6, 9)])
+            sage: for (o, n, d, w, u), v in zip(P, [[(5, 1, 1)], [(4, 2, 1)], [(5, 1, 1)], []]):
+            ....:     E.set_product(o, n, d, w, u, v)
+            sage: E.act_many(dVs, jobs, 2) == ([E.act(dVs[0], 1, 2, 0, [(9, 1, 1)]),
+            ....:                               E.act(dVs[0], 3, 2, 0, [(9, 2, 1)])], [], [])
+            True
+            sage: E.act_many(dVs, jobs)[0]
+            [[(1, 5, 6, 1), (1, 4, 4, 1)], [(1, 5, 12, 1)]]
+
+        TESTS:
+
+        Random terms and products, with threads and without, against
+        :meth:`act` job by job::
+
+            sage: set_random_seed(3)
+            sage: E = BilinearSums_()
+            sage: def rq(n): return [(randint(0, 30), randint(-9, 9) or 1, randint(1, 5)) for _ in range(n)]
+            sage: for b in range(12):
+            ....:     E.set_terms(b, 0, [(randint(0, 2), randint(1, 4), randint(1, 3), randint(0, 2), 0, rq(3))
+            ....:                        for _ in range(2)])
+            sage: dVs = [[(b, randint(1, 5), randint(1, 3)) for b in sample(range(12), 4)] for _ in range(5)]
+            sage: jobs = [(randint(0, 4), randint(-3, 3), 1, 0, rq(3)) for _ in range(40)]
+            sage: _, _, P = E.act_many(dVs, jobs)
+            sage: for (o, n, d, w, u) in P:
+            ....:     E.set_product(o, n, d, w, u, rq(randint(0, 3)))
+            sage: r1, r4 = E.act_many(dVs, jobs, 1), E.act_many(dVs, jobs, 4)
+            sage: r1 == r4 and r1[0] == [E.act(dVs[a], n, d, s, x) for a, n, d, s, x in jobs]
+            True
+        """
+        cdef vector[QData] dv
+        cdef vector[BSJob] js
+        cdef BSJob J
+        cdef vector[int] status
+        cdef vector[SumData] outs
+        cdef size_t i, k
+        for d in dVs:
+            dv.push_back(_q_in(d))
+        for a, num, den, s, x in jobs:
+            J.a, J.num, J.den, J.s = a, num, den, s
+            J.x = _q_in(x)
+            js.push_back(J)
+        if nthreads > 1:
+            with nogil:
+                self.e.act_many(dv, js, nthreads, <PollFn>_poll, status, outs)
+        else:
+            self.e.act_many(dv, js, 1, <PollFn>_poll, status, outs)
+        res = []
+        for k in range(status.size()):
+            if status[k]:
+                res.append(None)
+            else:
+                res.append([(outs[k][i].first.first, outs[k][i].first.second, _num_out(outs[k][i].second.first),
+                             _num_out(outs[k][i].second.second)) for i in range(outs[k].size())])
+        terms = [(self.e.missing_terms_many[i].first, self.e.missing_terms_many[i].second)
+                 for i in range(self.e.missing_terms_many.size())]
+        prods = [(self.e.missing_products[i].op, self.e.missing_products[i].num,
+                  self.e.missing_products[i].den, self.e.missing_products[i].w,
+                  self.e.missing_products[i].u) for i in range(self.e.missing_products.size())]
+        return res, terms, prods
 
 
 cdef extern from "_linear_algebra_engine.hpp" namespace "vae":

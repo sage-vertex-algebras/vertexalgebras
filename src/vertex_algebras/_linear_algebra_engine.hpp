@@ -986,85 +986,199 @@ class BilinearSums {
     }
     size_t memo_size() const { return memo.size(); }
     // 0: done (the sum in out); 1: terms missing (missing_terms);
-    // 2: products missing (missing_products, each once).  The sum is
-    // accumulated as integers over a common denominator L (raised to a
-    // multiple when a contribution needs it): no gcd per entry.
+    // 2: products missing (missing_products, each once).
     int act(const QData &dV, int64_t num, int64_t den, uint32_t s, const QData &x, SumData &out, PollFn pl) {
         if (den <= 0) throw std::invalid_argument("the denominator must be positive");
         poll = pl;
         missing_terms.clear();
         missing_products.clear();
         out.clear();
-        SVec dv = svec(dV), xv = svec(x);
+        int r;
+        try {
+            SVec dv = svec(dV), xv = svec(x);
+            r = sum(dv, num, den, s, xv, out, missing_terms, missing_products, [this] { tick(); });
+        } catch (...) {
+            poll = nullptr;
+            throw;
+        }
+        poll = nullptr;
+        return r;
+    }
+    // act for many jobs (dVs[a], num, den, s, x): status[k] (0, 1, 2 as
+    // act) and outs[k]; the missing terms (b, s) and products of all jobs,
+    // each once, in the order of the jobs (missing_terms_many,
+    // missing_products).  nthreads > 1: the jobs in nthreads threads (the
+    // memo and terms are only read; each job fills its own slot, so the
+    // results do not depend on nthreads) while the calling thread polls.
+    struct Job {
+        uint32_t a, s;
+        int64_t num, den;
+        QData x;
+    };
+    std::vector<std::pair<uint32_t, uint32_t>> missing_terms_many;
+    void act_many(const std::vector<QData> &dVs, const std::vector<Job> &jobs, int nthreads, PollFn pl,
+                  std::vector<int> &status, std::vector<SumData> &outs) {
+        MaybeGmpMalloc guard(nthreads);
+        missing_terms_many.clear();
+        missing_products.clear();
+        size_t N = jobs.size();
+        for (const Job &J : jobs) {
+            if (J.den <= 0) throw std::invalid_argument("the denominator must be positive");
+            if (J.a >= dVs.size()) throw std::out_of_range("a job refers to an unknown element");
+        }
+        std::vector<SVec> dv(dVs.size());
+        for (size_t a = 0; a < dVs.size(); a++) dv[a] = svec(dVs[a]);
+        status.assign(N, 0);
+        outs.assign(N, SumData());
+        std::vector<std::vector<uint32_t>> mt(N);
+        std::vector<std::vector<ProdKey>> mp(N);
+        std::atomic<bool> stop{false};
+        auto run = [&](size_t k, unsigned long &cnt) {
+            const Job &J = jobs[k];
+            SVec xv = svec(J.x);
+            status[k] = sum(dv[J.a], J.num, J.den, J.s, xv, outs[k], mt[k], mp[k], [&] {
+                if ((++cnt & 4095) == 0 && stop.load(std::memory_order_relaxed)) throw Interrupted();
+            });
+        };
+        if (nthreads <= 1 || N <= 1) {
+            poll = pl;
+            try {
+                for (size_t k = 0; k < N; k++)
+                    status[k] = sum(dv[jobs[k].a], jobs[k].num, jobs[k].den, jobs[k].s, svec(jobs[k].x),
+                                    outs[k], mt[k], mp[k], [this] { tick(); });
+            } catch (...) {
+                poll = nullptr;
+                throw;
+            }
+            poll = nullptr;
+        } else {
+            std::atomic<size_t> next{0};
+            std::exception_ptr err;
+            std::mutex m;
+            std::condition_variable cv;
+            int finished = 0;
+            auto work = [&]() {
+                try {
+                    unsigned long cnt = 0;
+                    for (;;) {
+                        if (stop.load(std::memory_order_relaxed)) break;
+                        size_t k = next.fetch_add(1);
+                        if (k >= N) break;
+                        run(k, cnt);
+                    }
+                } catch (...) {
+                    std::lock_guard<std::mutex> g(m);
+                    if (!err) err = std::current_exception();
+                    stop.store(true);
+                }
+                flint_cleanup();
+                {
+                    std::lock_guard<std::mutex> g(m);
+                    finished++;
+                }
+                cv.notify_one();
+            };
+            int T = (int)std::min((size_t)nthreads, N);
+            std::vector<std::thread> th;
+            int started = 0;
+            try {
+                for (; started < T; started++) th.emplace_back(work);
+            } catch (...) {
+                std::lock_guard<std::mutex> g(m);
+                if (!err) err = std::current_exception();
+                stop.store(true);
+            }
+            {
+                std::unique_lock<std::mutex> lk(m);
+                while (finished < started) {
+                    cv.wait_for(lk, std::chrono::milliseconds(POLL_MS));
+                    if (finished < started && pl && !stop.load()) {
+                        lk.unlock();
+                        if (pl()) stop.store(true);
+                        lk.lock();
+                    }
+                }
+            }
+            for (auto &t : th) t.join();
+            if (err) std::rethrow_exception(err);
+            if (stop.load()) throw Interrupted();
+        }
+        std::unordered_set<uint64_t> st;
+        std::unordered_set<ProdKey, ProdKeyHash> sp;
+        for (size_t k = 0; k < N; k++) {
+            for (uint32_t b : mt[k])
+                if (st.insert(tkey(b, jobs[k].s)).second) missing_terms_many.emplace_back(b, jobs[k].s);
+            for (const ProdKey &pk : mp[k])
+                if (sp.insert(pk).second) missing_products.push_back(pk);
+        }
+    }
+    // the sum of act for converted dv, xv (const: threads may run it at
+    // once); missing terms and products (each once) into mt, mp.  The sum
+    // is accumulated as integers over a common denominator L (raised to a
+    // multiple when a contribution needs it): no gcd per entry.
+    template <class Tick>
+    int sum(const SVec &dv, int64_t num, int64_t den, uint32_t s, const SVec &xv, SumData &out,
+            std::vector<uint32_t> &mt, std::vector<ProdKey> &mp, Tick &&tk) const {
         std::vector<const std::vector<TTerm> *> tl;
         for (const auto &bc : dv) {
             auto it = terms.find(tkey(bc.first, s));
-            if (it == terms.end()) missing_terms.push_back(bc.first);
+            if (it == terms.end()) mt.push_back(bc.first);
             else tl.push_back(&it->second);
         }
-        if (!missing_terms.empty()) {
-            poll = nullptr;
-            return 1;
-        }
+        if (!mt.empty()) return 1;
         std::unordered_map<uint64_t, size_t> pos;       // (j, key) -> index in acc
         std::vector<std::pair<uint64_t, ZE>> acc;
         std::unordered_set<ProdKey, ProdKeyHash> seen;
         QE cbc(F), cw(F), cwu(F), sc(F);
         Z L(1), f, mult;
         bool missing = false;
-        try {
-            for (size_t bi = 0; bi < dv.size(); bi++) {
-                for (const TTerm &T : *tl[bi]) {
-                    F.mul(cbc, dv[bi].second, T.c);
-                    int64_t m = num - T.d * den;
-                    for (const auto &wc : T.w) {
-                        F.mul(cw, cbc, wc.second);
-                        for (const auto &uc : xv) {
-                            tick();
-                            ProdKey pk{T.op, wc.first, uc.first, m, den};
-                            auto it = memo.find(pk);
-                            if (it == memo.end()) {
-                                if (seen.insert(pk).second) missing_products.push_back(pk);
-                                missing = true;
-                                continue;
-                            }
-                            const PVal &pv = it->second;
-                            if (missing || pv.nums.empty()) continue;
-                            // sc = cw cu / den = a / b; the contributions a (L / b) nums / L
-                            if (fmpq_is_one(uc.second.v)) fmpq_div_fmpz(sc.v, cw.v, pv.den.v);
-                            else {
-                                F.mul(cwu, cw, uc.second);
-                                fmpq_div_fmpz(sc.v, cwu.v, pv.den.v);
-                            }
-                            const fmpz *b = fmpq_denref(sc.v);
-                            if (!fmpz_divisible(L.v, b)) {
-                                fmpz_lcm(f.v, L.v, b);
-                                fmpz_divexact(f.v, f.v, L.v);
-                                for (auto &e : acc) fmpz_mul(e.second.v, e.second.v, f.v);
-                                fmpz_mul(L.v, L.v, f.v);
-                            }
-                            fmpz_divexact(mult.v, L.v, b);
-                            fmpz_mul(mult.v, mult.v, fmpq_numref(sc.v));
-                            for (const auto &kv : pv.nums) {
-                                uint64_t key = ((uint64_t)T.j << 32) | kv.first;
-                                auto p = pos.find(key);
-                                if (p == pos.end()) {
-                                    pos.emplace(key, acc.size());
-                                    acc.emplace_back(key, ZE());
-                                    fmpz_mul(acc.back().second.v, mult.v, kv.second.v);
-                                } else {
-                                    fmpz_addmul(acc[p->second].second.v, mult.v, kv.second.v);
-                                }
+        for (size_t bi = 0; bi < dv.size(); bi++) {
+            for (const TTerm &T : *tl[bi]) {
+                F.mul(cbc, dv[bi].second, T.c);
+                int64_t m = num - T.d * den;
+                for (const auto &wc : T.w) {
+                    F.mul(cw, cbc, wc.second);
+                    for (const auto &uc : xv) {
+                        tk();
+                        ProdKey pk{T.op, wc.first, uc.first, m, den};
+                        auto it = memo.find(pk);
+                        if (it == memo.end()) {
+                            if (seen.insert(pk).second) mp.push_back(pk);
+                            missing = true;
+                            continue;
+                        }
+                        const PVal &pv = it->second;
+                        if (missing || pv.nums.empty()) continue;
+                        // sc = cw cu / den = a / b; the contributions a (L / b) nums / L
+                        if (fmpq_is_one(uc.second.v)) fmpq_div_fmpz(sc.v, cw.v, pv.den.v);
+                        else {
+                            F.mul(cwu, cw, uc.second);
+                            fmpq_div_fmpz(sc.v, cwu.v, pv.den.v);
+                        }
+                        const fmpz *b = fmpq_denref(sc.v);
+                        if (!fmpz_divisible(L.v, b)) {
+                            fmpz_lcm(f.v, L.v, b);
+                            fmpz_divexact(f.v, f.v, L.v);
+                            for (auto &e : acc) fmpz_mul(e.second.v, e.second.v, f.v);
+                            fmpz_mul(L.v, L.v, f.v);
+                        }
+                        fmpz_divexact(mult.v, L.v, b);
+                        fmpz_mul(mult.v, mult.v, fmpq_numref(sc.v));
+                        for (const auto &kv : pv.nums) {
+                            uint64_t key = ((uint64_t)T.j << 32) | kv.first;
+                            auto p = pos.find(key);
+                            if (p == pos.end()) {
+                                pos.emplace(key, acc.size());
+                                acc.emplace_back(key, ZE());
+                                fmpz_mul(acc.back().second.v, mult.v, kv.second.v);
+                            } else {
+                                fmpz_addmul(acc[p->second].second.v, mult.v, kv.second.v);
                             }
                         }
                     }
                 }
             }
-        } catch (...) {
-            poll = nullptr;
-            throw;
         }
-        poll = nullptr;
         if (missing) return 2;
         QE c(F);
         for (const auto &kv : acc) {
