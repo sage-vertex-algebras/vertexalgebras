@@ -893,12 +893,14 @@ class _Block:
                 out = [self.insert(v, l) for v, l in zip(vecs, labels)]
             return out
         if self._qstate is not None:
-            keyof = self._qstate['keyof']
-            keys = {keyof[i] for i in self._qstate['E'].keys()}
-        else:
-            keys = set()
-            for row, _ in self._rows.values():
-                keys.update(row)
+            # the rows in C++: the keys of the batch there, the number of
+            # columns for the fill checks = the keys met so far
+            out = self._engine_insert_many(vecs, labels, None, greedy)
+            if out is not None:
+                return out
+        keys = set()
+        for row, _ in self._rows.values():
+            keys.update(row)
         for v in vecs:
             keys.update(v)
         ncols = len(keys)
@@ -925,7 +927,9 @@ class _Block:
         ``None`` (the Python loop) for other rings, without the compiled
         engine or without a key order (the Python pivot is then the first
         key in dict order, which C++ cannot follow).  ``keys``: the keys of
-        the rows and the batch (``None``: computed here).
+        the rows and the batch (``None``: those of the batch, and of the
+        rows if they are not in C++ yet; then the fill checks count all
+        keys met so far, a superset of those of the rows).
 
         TESTS::
 
@@ -965,14 +969,16 @@ class _Block:
             ....:     assert B.insert(t, 'x') == C.insert(t, 'x') and B._rows == C._rows
             ....:     assert not fB[50] and all(c.parent() is K for r, _ in B._rows.values() for c in r.values())
 
-        Over ``GF(p)`` the ranks of the keys are set again only when a batch
-        brings new keys (the same rows as one batch with all vectors)::
+        The ranks of the keys are set again only when a batch brings new
+        keys, and later batches do not collect the keys of the rows (the
+        same rows as one batch with all vectors), over ``GF(p)`` and
+        ``QQ``::
 
-            sage: K = GF(101); A, B = _Block(K, key_order=lambda k: -k), _Block(K, key_order=lambda k: -k)
-            sage: vecs = [{i % 30: K(1), (7 * i) % 30: K(i)} for i in range(160)]
-            sage: _ = A.insert_many(vecs[:80]); _ = A.insert_many(vecs[80:]); _ = B.insert_many(vecs)
-            sage: A.rows() == B.rows() and A.labels() == B.labels()
-            True
+            sage: for K in [GF(101), QQ]:
+            ....:     A, B = _Block(K, key_order=lambda k: -k), _Block(K, key_order=lambda k: -k)
+            ....:     vecs = [{i % 97: K(1), 100 + (7 * i) % 101: K(i), 300 + i % 3: K(2)} for i in range(160)]
+            ....:     _ = A.insert_many(vecs[:80]); _ = A.insert_many(vecs[80:]); _ = B.insert_many(vecs)
+            ....:     assert not A._dense and A.rows() == B.rows() and A.labels() == B.labels()
 
         With two threads (each batch reduced in parallel by the rows of its
         start): the same flags, rows and labels, over ``QQ`` and ``GF(p)``::
@@ -994,7 +1000,7 @@ class _Block:
         if mod is None or self._key_order is None or (R is not QQ and prime is None):
             return None
         ncols = None if keys is None else len(keys)
-        if keys is None:                 # GF(p): the keys of the batch (and of the rows below)
+        if keys is None:                 # the keys of the batch (and of the rows below)
             keys = set()
             for v in vecs:
                 keys.update(v)
@@ -1063,8 +1069,8 @@ class _Block:
 
         from .vertex_algebra import _nproc
         nthreads = _nproc()
-        if ncols is None:
-            ncols = len(keys)
+        if ncols is None:            # the keys met so far (those of the rows and more)
+            ncols = len(keyof)
         if prime is None:
             checks = [i for i in range(len(vecs)) if i % FILL_CHECK == 0 or i in (4, 8)]
         else:                       # no dense backend over GF(p): no fill checks
@@ -1960,11 +1966,22 @@ class _Block:
             [True, True]
             sage: D.rows() == B.rows()
             True
+
+        TESTS:
+
+        Straight after a batch that switched to the dense backend (still
+        stale: ``rows`` rebuilds it before reading its columns)::
+
+            sage: D = _Block(QQ, key_order=lambda k: -k)
+            sage: _ = D.insert_many([{i % 30: 1, (7 * i) % 30: i, 40 + i % 3: 2} for i in range(160)])
+            sage: D._dense, len(D.rows()) == D.rank()
+            (True, True)
         """
         if self._dense:
+            E = self._echelon()          # first: it rebuilds a stale backend (and _cols)
             cols = self._cols
             return [{cols[j]: c for j, c in row.dict().items() if c}
-                    for row in self._echelon().rows()]
+                    for row in E.rows()]
         ps = self.pivots()
         rows = self._rows_ro
         if self._qstate is not None:

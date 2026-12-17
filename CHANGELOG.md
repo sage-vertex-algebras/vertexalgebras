@@ -75,7 +75,14 @@ change.
   algorithm='definition')` computes the action of each generator on the
   window at once; screening twists compute such batches of actions in
   threads (`VertexAlgebraParallelism`). Spans over GF(p) no longer collect and
-  rank all their keys again before every batch.
+  rank all their keys again before every batch. Quotient modules act on
+  batches of vectors through their cover module's batch (for example a
+  simple module found as a submodule of a quotient of a screening twist).
+
+### Fixed
+
+- The reduced echelon rows of a span read straight after a batch switched it
+  to the dense backend raised an `AttributeError` (internal `_Block.rows()`).
 
 ## [0.1.0a6] - 2026-11-30
 

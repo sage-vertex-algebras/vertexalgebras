@@ -2640,6 +2640,44 @@ class QuotientVertexAlgebraModule(VertexAlgebraModule):
         """
         return self._nf(self._cover_module._action_mono(a, n, m))
 
+    def _action_raw_batch(self, els, vecs, tasks):
+        r"""
+        ``[els[e]_(n) vecs[v] for (e, n, v) in tasks]`` (raw dicts): the
+        cover module's batch, each result in normal form; ``None`` if the
+        cover module has no batch.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: J = va.Lattice(QQ, matrix([[4]])).J(0)
+            sage: V = va.Lattice(QQ, matrix([[4]]), conformal_vector=J.no(J)/8 + J.derivative()/4)
+            sage: Vir = V.subalgebra([V.conformal_vector()]); Mh = V.simple_module([1/2])
+            sage: P = Mh.screening_twist(Mh.monomial(((), (-1/2,))), Vir)
+            sage: Q = P / P.submodule([P.monomial((1, ((), (0,))))])
+            sage: [Q.weight_space(w).dimension() for w in range(4)]
+            [1, 4, 5, 11]
+            sage: T = Vir.gen(0); els = [dict(T.monomial_coefficients()), dict(T.nproduct(T, -1).monomial_coefficients())]
+            sage: vecs = [{k: 1} for w in range(4) for k in Q.weight_space(w).basis_keys()]
+            sage: tasks = [(e, n, v) for e in range(2) for n in range(-2, 3) for v in range(len(vecs))]
+            sage: r = Q._action_raw_batch(els, vecs, tasks)
+            sage: r is None or r == [Q._action_raw(els[e], n, vecs[v]) for e, n, v in tasks]
+            True
+
+        A quotient of a Verma module of the Virasoro algebra::
+
+            sage: Vir = va.Virasoro(QQ, 1/2, conformal_vector='L'); Mv = Vir.verma_module(0)
+            sage: Qv = Mv / Mv.submodule([Vir.gen(0).mode(Mv.highest_weight_vector(), -1)])
+            sage: vecs = [{k: 1} for w in range(5) for k in Qv.weight_space(w).basis_keys()]
+            sage: tasks = [(0, n, v) for n in range(-2, 3) for v in range(len(vecs))]
+            sage: r = Qv._action_raw_batch([{((0, 0),): 1}], vecs, tasks)
+            sage: r is None or r == [Qv._action_raw({((0, 0),): 1}, n, vecs[v]) for _, n, v in tasks]
+            True
+        """
+        r = self._cover_module._action_raw_batch(els, vecs, tasks)
+        if r is None:
+            return None
+        return [self._nf({k: c for k, c in d.items() if c}) for d in r]
+
     def _nmax_key(self, a, m):
         r"""
         The ambient module's bound on the nonzero modes.
