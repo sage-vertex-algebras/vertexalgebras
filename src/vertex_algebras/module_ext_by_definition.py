@@ -87,6 +87,8 @@ AUTHORS:
 
 import time
 
+import numpy as np
+
 from sage.arith.misc import binomial, falling_factorial
 from sage.matrix.constructor import matrix
 from sage.rings.finite_rings.finite_field_constructor import GF
@@ -595,7 +597,7 @@ class _Ext1Equations:
             sage: e._reset(); e._num is None, e._F, e._Fel, e._cmod
             (True, {}, {}, {})
         """
-        self._num, self._F, self._Fel, self._cmod = None, {}, {}, {}
+        self._num, self._F, self._Fel, self._cmod, self._Nmat = None, {}, {}, {}, {}
         self._idx_red = self._rows_red = None
         self.field = QQ
 
@@ -806,7 +808,9 @@ class _Ext1Equations:
         self._say('action table', side, i, len(tasks), 'entries', nnz, 'nonzero')
 
     # f-parts: symbolic ({unknown: N-vector}) or, after the reduction (``_num``),
-    # numeric in the parameters of the cocycles left ({N-key: array mod p})
+    # in the parameters of the cocycles left: {weight of N: 2-D array}, row j
+    # the coefficient of the j-th key of ``NkeysAt[weight]`` (integers mod p,
+    # or rationals in object arrays when ``_num`` is 0), never all zero
     def _adds(self, out, s, c=1):
         r"""
         ``out += c * s`` for ``f``-parts.
@@ -820,16 +824,24 @@ class _Ext1Equations:
             sage: out = {}; e._adds(out, {'x': {'a': 1}}, 2); out
             {'x': {'a': 2}}
 
-        Modulo a prime (arrays over the parameters)::
+        Modulo a prime (one array per weight of ``N``, over the
+        parameters)::
 
             sage: import numpy as np
             sage: e._num, e.field = 7, GF(7)
-            sage: out = {}; e._adds(out, {'a': np.array([1, 3])}, 1/2); out
-            {'a': array([4, 5])}
+            sage: out = {}; e._adds(out, {2: np.array([[1, 3], [0, 1]])}, 1/2); out
+            {2: array([[4, 5],
+                   [0, 4]])}
             sage: e._adds(out, {}, 1/3); e._cmod
             {1/2: 4}
-            sage: e._adds(out, {'a': np.array([6, 4])}, 1/2); out
+            sage: e._adds(out, {2: np.array([[6, 4], [0, 6]])}, 1/2); out
             {}
+
+        Exactly (object arrays)::
+
+            sage: e._num = 0
+            sage: out = {}; e._adds(out, {2: np.array([[QQ(1), QQ(3)]], dtype=object)}, 1/2); out
+            {2: array([[1/2, 3/2]], dtype=object)}
             sage: e._reset()
         """
         if not s:
@@ -839,22 +851,24 @@ class _Ext1Equations:
         p = self._num
         if p == 0:                                  # exact: object arrays
             c = _obj(QQ(c))
-            for k, a in s.items():
-                o = out.get(k)
+            for w, a in s.items():
+                o = out.get(w)
                 x = a * c if o is None else o + a * c
-                if any(x):
-                    out[k] = x
+                if np.count_nonzero(x):
+                    out[w] = x
                 elif o is not None:
-                    del out[k]
+                    del out[w]
             return
         c = self._modp(c)
-        for k, a in s.items():
-            o = out.get(k)
+        if not c:
+            return
+        for w, a in s.items():
+            o = out.get(w)
             x = (a * c) % p if o is None else (o + a * c) % p
             if x.any():
-                out[k] = x
+                out[w] = x
             elif o is not None:
-                del out[k]
+                del out[w]
 
     def _modp(self, c):
         r"""
@@ -892,13 +906,104 @@ class _Ext1Equations:
         """
         if self._num is None:
             return {v: {k: c * x for k, x in vec.items()} for v, vec in s.items()}
+        if not c:
+            return {}
         if self._num == 0:
-            if not c:
-                return {}
             c = _obj(QQ(c))
-            return {k: a * c for k, a in s.items()}
-        c = int(self.field(c))
-        return {k: (a * c) % self._num for k, a in s.items()}
+            return {w: a * c for w, a in s.items()}
+        c = self._modp(c)
+        if not c:
+            return {}
+        return {w: (a * c) % self._num for w, a in s.items()}
+
+    def _rows_of(self, s):
+        r"""
+        The nonzero rows of a reduced ``f``-part, as pairs ``(key of N,
+        array over the parameters)``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va, numpy as np
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e.NkeysAt[3]
+            [(((0, -1),), 0)]
+            sage: list(e._rows_of({3: np.array([[0, 2]])}))
+            [((((0, -1),), 0), array([0, 2]))]
+            sage: list(e._rows_of({}))
+            []
+        """
+        for w, a in s.items():
+            keys = self.NkeysAt[w]
+            for j in range(a.shape[0]):
+                if np.count_nonzero(a[j]):
+                    yield keys[j], a[j]
+
+    def _N_matrix(self, key, p, w):
+        r"""
+        ``key_(p)`` from the weight ``w`` of ``N``, as ``(target weight,
+        matrix)`` on the bases ``NkeysAt`` (entries mod the prime, or
+        rationals when exact), or ``None`` when it is zero; memoized, and
+        :class:`_Beyond` above the cap, as for :meth:`act_N_vec`.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e._num, e.field = 7, GF(7)
+            sage: e._N_matrix(((0, 0),), 1, 2)
+            (2, array([[2]]))
+            sage: e._N_matrix(((0, 0),), 0, 2)
+            (3, array([[1]]))
+            sage: e._num = 0; e._Nmat = {}; e._N_matrix(((0, 0),), 1, 2)
+            (2, array([[2]], dtype=object))
+            sage: e._reset()
+        """
+        t = (key, p, w)
+        r = self._Nmat.get(t, False)
+        if r is False:
+            try:
+                r = self._N_matrix_compute(key, p, w)
+            except _Beyond:
+                r = _Beyond
+            self._Nmat[t] = r
+        if r is _Beyond:
+            raise _Beyond
+        return r
+
+    def _N_matrix_compute(self, key, p, w):
+        r"""
+        The matrix of :meth:`_N_matrix`, unmemoized.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e._num, e.field = 7, GF(7)
+            sage: e._N_matrix_compute(((0, 0),), 5, 2) is None
+            True
+            sage: e._reset()
+        """
+        keys = self.NkeysAt[w]
+        w2 = w + self._hkey(key) - p - 1
+        keys2 = self.NkeysAt.get(w2)
+        cols = [self.act_N_vec(key, p, {k: QQ(1)}) for k in keys]   # _Beyond above the cap
+        if not keys2:
+            return None
+        pos = {k: j for j, k in enumerate(keys2)}
+        exact = self._num == 0
+        A = np.zeros((len(keys2), len(keys)), dtype=object if exact else np.int64)
+        for j, col in enumerate(cols):
+            for k2, c in col.items():
+                A[pos[k2], j] = QQ(c) if exact else self._modp(c)
+        if not np.count_nonzero(A):
+            return None
+        return w2, A
 
     def act_N_sym(self, key, p, sym):
         r"""
@@ -915,9 +1020,12 @@ class _Ext1Equations:
         """
         if self._num is not None:
             out = {}
-            for k, a in sym.items():
-                for k2, c in self.act_N_vec(key, p, {k: QQ(1)}).items():
-                    self._adds(out, {k2: a}, c)
+            for w, a in sym.items():
+                r = self._N_matrix(key, p, w)
+                if r is not None:
+                    w2, A = r
+                    x = A.dot(a) if self._num == 0 else A.dot(a) % self._num
+                    self._adds(out, {w2: x}, 1)
             return out
         out = {}
         for var, vec in sym.items():
@@ -944,12 +1052,16 @@ class _Ext1Equations:
         if tw > self.cap:
             raise _Beyond
         if self._num is not None:
-            out = {}
-            for k in self.NkeysAt.get(tw, ()):
-                a = self._param_row((i, p, m, k))
+            keys = self.NkeysAt.get(tw, ())
+            rows = [self._param_row((i, p, m, k)) for k in keys]
+            if all(a is None for a in rows):
+                return {}
+            a0 = next(a for a in rows if a is not None)
+            out = np.zeros((len(keys), len(a0)), dtype=a0.dtype)
+            for j, a in enumerate(rows):
                 if a is not None:
-                    out[k] = a
-            return out
+                    out[j] = a
+            return {tw: out}
         return {(i, p, m, k): {k: QQ(1)} for k in self.NkeysAt.get(tw, ())}
 
     def F(self, key, n, m):
@@ -1099,9 +1211,16 @@ class _Ext1Equations:
                 raise _Beyond
             return r
         out = {}
+        memo, F, adds = self._F, self.F, self._adds
         try:
             for key, c in d.items():
-                self._adds(out, self.F(key, n, m), c)
+                s = memo.get((key, n, m))      # inlined F (most parts are empty)
+                if s is None:
+                    s = F(key, n, m)
+                elif s is _Beyond:
+                    raise _Beyond
+                if s:
+                    adds(out, s, c)
         except _Beyond:
             self._Fel[t] = _Beyond
             raise
@@ -1463,7 +1582,7 @@ class _Ext1Equations:
             if R is not None:
                 rows, rids = [], []
                 for e, eid in zip(eqs, ids):
-                    for k, a in e.items():
+                    for k, a in self._rows_of(e):
                         rows.append(a)
                         rids.append((eid, k))
                 nrows += len(rows)
@@ -1561,7 +1680,7 @@ class _Ext1Equations:
             if a.any():
                 rows[piv] = a
         self._num, self._idx_red, self._rows_red = p, idx, rows
-        self._F, self._Fel, self._cmod = {}, {}, {}                                # the symbolic memo is useless now
+        self._F, self._Fel, self._cmod, self._Nmat = {}, {}, {}, {}                                # the symbolic memo is useless now
         Pi = matrix(K, Vw, r)
         for v in range(Vw):
             a = rows.get(v)
@@ -1766,7 +1885,7 @@ class _Ext1Equations:
             return False, 'a coboundary fails a first stage equation'
         if nbad:
             return False, 'more primes needed: the lift fails %d first stage equations' % nbad
-        self._F, self._Fel = {}, {}
+        self._F, self._Fel, self._Nmat = {}, {}, {}
         # 2. the independent equations of the last stage, exactly
         rk = len(ids)
         Erows = {n: [] for n in range(rk)}
@@ -1780,9 +1899,9 @@ class _Ext1Equations:
                 a = np.array([QQ(x) for x in Zint[v]], dtype=object)
                 if any(a):
                     rows[v] = a
-            self._rows_red, self._F, self._Fel = rows, {}, {}
+            self._rows_red, self._F, self._Fel, self._Nmat = rows, {}, {}, {}
             for eid, nks in byeid.items():
-                e = self._eq(eid)
+                e = dict(self._rows_of(self._eq(eid)))
                 for n, k in nks:
                     a = e.get(k)
                     Erows[n] = list(a) if a is not None else [QQ(0)] * r
