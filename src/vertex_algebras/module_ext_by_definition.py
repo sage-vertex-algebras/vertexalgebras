@@ -572,6 +572,7 @@ class _Ext1Equations:
             raise NotImplementedError('Ext^1 by definition for odd generators')
         self.relations = [dict(r.monomial_coefficients()) for r in relations if r]
         self.verbose = verbose
+        self.use_engine = True                  # the C++ equations after the reduction mod p
         self.Ma, self.Na = _adapter(M, wmin, self.cap), _adapter(N, wmin, self.cap)
         self.wM, self.wN = self.Ma.weights, self.Na.weights
         self.NkeysAt = {}
@@ -598,6 +599,7 @@ class _Ext1Equations:
             (True, {}, {}, {})
         """
         self._num, self._F, self._Fel, self._cmod, self._Nmat = None, {}, {}, {}, {}
+        self._fx = None
         self._idx_red = self._rows_red = None
         self.field = QQ
 
@@ -1575,16 +1577,20 @@ class _Ext1Equations:
                 self._say('reduced to %d parameters, bound %d (before: %d)' % (R['r'], b0, bound))
                 if b0 != bound:
                     raise RuntimeError('the reduction changed the bound')
-            eqs, ids = thunk()
-            self._Fel = {}
+            if R is not None and self._fx is not None:
+                rows, rids = self._engine_batch(stage, m)
+            else:
+                eqs, ids = thunk()
+                self._Fel = {}
+                if R is not None:
+                    rows, rids = [], []
+                    for e, eid in zip(eqs, ids):
+                        for k, a in self._rows_of(e):
+                            rows.append(a)
+                            rids.append((eid, k))
             done.append((stage, m))
             last = (stage, self.wM[m])
             if R is not None:
-                rows, rids = [], []
-                for e, eid in zip(eqs, ids):
-                    for k, a in self._rows_of(e):
-                        rows.append(a)
-                        rids.append((eid, k))
                 nrows += len(rows)
                 self._reduced_insert(R, rows, rids)
                 bound = self._reduced_bound(R)
@@ -1691,8 +1697,222 @@ class _Ext1Equations:
         for n, row in enumerate(SB.rows()):
             for v, c in row.items():
                 Q[n, v] = c
+        self._fx = self._parts_engine(p, r, rows) if self.use_engine else None
         return dict(K=K, p=p, r=r, Pi=Pi, Q=Q, dim_piB=Q.rank(), E=matrix(K, 0, r), ids=[],
                     params=params, rows=rows)
+
+    # the C++ equations after the reduction (``_linear_algebra_engine.Ext1Parts_``)
+    def _parts_engine(self, p, r, rows):
+        r"""
+        The C++ equations modulo ``p`` with the parameter ``rows`` (unknown
+        index -> array), or ``None`` without the compiled modules or for a
+        prime beyond a machine word.  The keys of ``U``, ``M`` and ``N``
+        become ids (``_ukeys``, ``_mkeys``, ``_nkeys``), the weights
+        integers (times their common denominator).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: from vertex_algebras._keyed_spans import _frac_engine
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e._reset(); e._num, e.field, e._idx_red = 11, GF(11), {}
+            sage: fx = e._parts_engine(11, 0, {})
+            sage: (fx is None) == (_frac_engine() is None)
+            True
+            sage: fx is None or (e._ukeys, e._L) == ([((0, 0),), ((0, 1),), ()], 1)
+            True
+            sage: e._parts_engine(2^64 + 13, 0, {}) is None
+            True
+            sage: e._reset()
+        """
+        from ._keyed_spans import _frac_engine
+        from sage.arith.functions import lcm
+        E = _frac_engine()
+        if E is None or p >= 2**64:
+            return None
+        L = lcm([QQ(x).denominator() for x in list(self.h) + list(self.wM.values())
+                 + list(self.wN.values()) + [self.wmin, self.cap]])
+        self._L = L
+
+        def sc(x):
+            return int(QQ(x) * L)
+        fx = E.Ext1Parts_(self, p, r, int(L), sc(self.wmin), sc(self.cap), self.rewrite,
+                          [sc(x) for x in self.h])
+        self._ukeys, self._uids = [], {}
+        self._mkeys, self._nkeys = list(self.wM), list(self.wN)
+        self._mids = {m: n for n, m in enumerate(self._mkeys)}
+        self._nids = {k: n for n, k in enumerate(self._nkeys)}
+        fx.set_weights([sc(self.wM[m]) for m in self._mkeys], [sc(self.wN[k]) for k in self._nkeys])
+        for w, ks in self.NkeysAt.items():
+            fx.set_nblock(sc(w), [self._nids[k] for k in ks])
+        fx.set_gen_keys([self._uid(fx, ((i, 0),)) for i in range(len(self.gens))])
+        order = sorted(rows)
+        arr = np.zeros((len(order), r), dtype=np.uint64)
+        for n, v in enumerate(order):
+            arr[n] = rows[v]
+        fx.set_rows(arr)
+        pos = {v: n for n, v in enumerate(order)}
+        for (i, pp, m, k), v in self._idx_red.items():
+            n = pos.get(v)
+            if n is not None:
+                fx.set_var(i, int(pp), self._mids[m], self._nids[k], n)
+        for i in range(len(self.gens)):
+            for j in range(len(self.gens)):
+                fx.set_ope(i, j, [[(self._uid(fx, key), self._modp(c)) for key, c in x.items()]
+                                  for x in self.ope(i, j)])
+        fx.set_relations([[(self._uid(fx, key), self._modp(c)) for key, c in rel.items()]
+                          for rel in self.relations])
+        return fx
+
+    def _uid(self, fx, key):
+        r"""
+        The id of the key ``key`` of ``U`` in the C++ equations ``fx``
+        (registered there with those of ``key[:1]`` and ``key[1:]``).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e._reset(); e._num, e.field, e._idx_red = 11, GF(11), {}
+            sage: fx = e._parts_engine(11, 0, {})
+            sage: fx is None or (e._uid(fx, ((0, 1), (0, 0))), e._ukeys) == (3, [((0, 0),), ((0, 1),), (), ((0, 1), (0, 0))])
+            True
+            sage: e._reset()
+        """
+        u = self._uids.get(key)
+        if u is not None:
+            return u
+        if len(key) > 1:
+            single, suffix = self._uid(fx, key[:1]), self._uid(fx, key[1:])
+        u = self._uids[key] = len(self._ukeys)
+        self._ukeys.append(key)
+        if not key:
+            fx.set_ukey(u, 0, 0, 0, 0, 0, 0)
+        else:
+            if len(key) == 1:
+                single, suffix = u, 0
+            (i, a) = key[0]
+            fx.set_ukey(u, len(key), i, a, int(self._hkey(key) * self._L), suffix, single)
+        return u
+
+    def _engine_act(self, side, key, mode, k):
+        r"""
+        For the C++ equations: ``key_(mode) k`` on ``M`` (``side`` 0) or
+        ``N`` (1), as ``[(id, c mod p)]`` (the exact support), ``None``
+        beyond the cap.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e._reset(); e._num, e.field, e._idx_red = 11, GF(11), {}
+            sage: fx = e._parts_engine(11, 0, {})
+            sage: fx is None or (e._engine_act(0, 0, 1, e._mids[((), 0)]), e._engine_act(0, 0, -3, 0)) == ([(0, 2)], None)
+            True
+            sage: e._reset()
+        """
+        X = self._ukeys[key]
+        if side == 0:
+            s, kk, ids = 'M', self._mkeys[k], self._mids
+        else:
+            s, kk, ids = 'N', self._nkeys[k], self._nids
+        try:
+            res = self._act(s, X, mode, kk)
+        except _Beyond:
+            return None
+        return [(ids[x], self._modp(c)) for x, c in res.items()]
+
+    def _engine_bracket(self, B, A):
+        r"""
+        For the C++ equations: the brackets ``B_(k) A`` (:meth:`bracket`;
+        ``B``, ``A`` and the keys of the result ids), coefficients mod
+        ``p``.
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e._reset(); e._num, e.field, e._idx_red = 11, GF(11), {}
+            sage: fx = e._parts_engine(11, 0, {})
+            sage: fx is None or e._engine_bracket(0, 0) == [[(1, 1)], [(0, 2)], [], [(2, 1)]]
+            True
+            sage: e._reset()
+        """
+        fx = self._fx
+        return [[(self._uid(fx, k2), self._modp(c)) for k2, c in x.items()]
+                for x in self.bracket(self._ukeys[B], self._ukeys[A])]
+
+    def _engine_batch(self, stage, m):
+        r"""
+        The rows (over the parameters) of the batch ``(stage, m)`` (only
+        ``'full'`` after the reduction) by the C++ equations, and their ids
+        ``(equation id, key of N)``, as the Python methods give them; the
+        counts of equations kept and dropped updated.
+
+        TESTS:
+
+        The C++ and Python equations agree (the W(2) triplet algebra, with
+        its nonlinear OPEs and relations)::
+
+            sage: from vertex_algebras import UniversalVertexAlgebra, NormallyOrderedExpressions  # long time
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: Y.<cp, cm> = NormallyOrderedExpressions(QQ, parities={'cp': 1, 'cm': 1})  # long time
+            sage: SF = UniversalVertexAlgebra(QQ, Y, {('cp', 'cm'): [0, 1]}, conformal_vector=cm*cp,  # long time
+            ....:                             horizontal_grading={'cp': 1, 'cm': -1})
+            sage: a, b = SF.gens()  # long time
+            sage: W2 = SF.subalgebra([SF.conformal_vector(), a.no(a.derivative()),  # long time
+            ....:     a.no(b.derivative()) + b.no(a.derivative()), b.no(b.derivative())],
+            ....:     names=['T', 'Wp', 'W0', 'Wm'], horizontal_grading='ambient', conformal_vector='ambient')
+            sage: Pr = W2.presentation(); Zr = Pr.zhu_algebra_up_to(8)  # long time
+            sage: M0 = Pr.induced_module_up_to(Zr.module({'T': 0, 'Wp': 0, 'W0': 0, 'Wm': 0}), 8, 4)  # long time
+            sage: W0 = M0.simple_quotient()  # long time
+            sage: U, el, rels = _presentation_data(Pr, 6)[:3]  # long time
+            sage: res = []
+            sage: for eng in (True, False):  # long time
+            ....:     e = _Ext1Equations(U, el, W0, W0, 3, 4, 0, rels); e.use_engine = eng
+            ....:     b = e.compute(modulus=101, early_stop=False, keep=True)
+            ....:     res.append((b, e.stats, e.certificate_data))
+            sage: import numpy as np
+            sage: def same(x, y):
+            ....:     if isinstance(x, dict):
+            ....:         return x.keys() == y.keys() and all(same(x[k], y[k]) for k in x)
+            ....:     if isinstance(x, (list, tuple)):
+            ....:         return len(x) == len(y) and all(same(a, b) for a, b in zip(x, y))
+            ....:     if isinstance(x, np.ndarray):
+            ....:         return np.array_equal(x, y)
+            ....:     return x == y
+            sage: same(res[0], res[1]), res[0][1]['rel'] > 0, res[0][2] is not None  # long time
+            (True, True, True)
+        """
+        if stage != 'full':
+            raise ValueError('only the full stage runs on the C++ equations')
+        cheap, rest = self._pairs()
+        ids = list(self._comm_eq_ids(m, rest)) + list(self._rel_eq_ids(m))
+        mid = self._mids[m]
+        jobs = [(0, mid, eid[2], eid[3], int(eid[4]), int(eid[5])) if eid[0] == 'comm'
+                else (1, mid, eid[2], int(eid[3]), 0, 0) for eid in ids]
+        status, out = self._fx.equations(jobs)
+        self._fx.clear_el_memo()
+        rows, rids = [], []
+        for eid, st, o in zip(ids, status, out):
+            kind = eid[0]
+            if st == 0:
+                self.counts[kind + '_dropped'] += 1
+            elif st == 2:
+                self.counts[kind] += 1
+                ks, arr = o
+                for k, a in zip(ks, arr):
+                    rows.append(a)
+                    rids.append((eid, self._nkeys[k]))
+        return rows, rids
 
     def _param_row(self, var):
         r"""

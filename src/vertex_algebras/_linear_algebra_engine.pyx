@@ -27,6 +27,7 @@ AUTHORS:
 include "_engine_base.pxi"
 from libcpp cimport bool as cbool
 from libc.stdint cimport int64_t, uint64_t
+from libc.string cimport memcpy
 
 cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
     ctypedef vector[pair[uint32_t, pair[CoefData, CoefData]]] FracData
@@ -1363,3 +1364,322 @@ cdef class NFEchelon_:
             [True, False]
         """
         return list(self.e.done)
+
+
+cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
+    ctypedef vector[pair[uint32_t, uint64_t]] SparseMod
+    ctypedef int (*ActCB)(void *, int, uint32_t, int64_t, uint32_t, SparseMod &) noexcept
+    ctypedef int (*BracketCB)(void *, uint32_t, uint32_t, vector[SparseMod] &) noexcept
+    cdef cppclass E1Job "vae::Ext1Parts::Job":
+        int kind
+        uint32_t m
+        int64_t i, j, p, q
+    cdef cppclass Ext1Parts:
+        Ext1Parts(uint64_t, size_t, int64_t, int64_t, int64_t, cbool, const vector[int64_t] &) except +_raise_error
+        void set_ukey(uint32_t, uint32_t, int64_t, int64_t, int64_t, uint32_t, uint32_t) except +_raise_error
+        void set_weights(const vector[int64_t] &, const vector[int64_t] &) except +_raise_error
+        void set_nblock(int64_t, const vector[uint32_t] &) except +_raise_error
+        void set_gen_keys(const vector[uint32_t] &) except +_raise_error
+        void set_rows(const uint64_t *, size_t) except +_raise_error
+        void set_var(int64_t, int64_t, uint32_t, uint32_t, uint32_t) except +_raise_error
+        void set_ope(uint32_t, uint32_t, const vector[SparseMod] &) except +_raise_error
+        void set_relations(const vector[SparseMod] &) except +_raise_error
+        void set_callbacks(void *, ActCB, BracketCB)
+        void clear_el_memo()
+        size_t memo_size()
+        void equations(const vector[E1Job] &, PollFn, vector[int] &, vector[vector[uint32_t]] &,
+                       vector[vector[uint64_t]] &) except +_raise_error
+
+
+cdef SparseMod _sparse_mod_in(object x) except *:
+    cdef SparseMod v
+    cdef pair[uint32_t, uint64_t] t
+    for a, c in x:
+        t.first = a
+        t.second = c
+        v.push_back(t)
+    return v
+
+
+cdef int _e1_act(void *ctx, int side, uint32_t key, int64_t mode, uint32_t k, SparseMod &out) noexcept with gil:
+    cdef Ext1Parts_ E = <Ext1Parts_>ctx
+    cdef SparseMod v
+    try:
+        res = E._owner._engine_act(side, key, mode, k)
+        if res is None:
+            return 1
+        v = _sparse_mod_in(res)
+        out.swap(v)
+        return 0
+    except BaseException as err:
+        E._error = err
+        return -1
+
+
+cdef int _e1_bracket(void *ctx, uint32_t B, uint32_t A, vector[SparseMod] &out) noexcept with gil:
+    cdef Ext1Parts_ E = <Ext1Parts_>ctx
+    try:
+        out.clear()
+        for x in E._owner._engine_bracket(B, A):
+            out.push_back(_sparse_mod_in(x))
+        return 0
+    except BaseException as err:
+        E._error = err
+        return -1
+
+
+cdef class Ext1Parts_:
+    r"""
+    The equations of ``module_ext_by_definition._Ext1Equations`` after its
+    reduction modulo a word-size prime ``p``: the same recursion, in C++
+    on FLINT ``nmod`` vectors over the ``r`` parameters.  Keys of the
+    universal algebra ``U``, of ``M`` and of ``N`` are ids; weights are
+    integers (the true weights times ``L``).  The data: the keys of ``U``
+    (:meth:`set_ukey`), the weights of ``M`` and ``N`` and the bases of
+    the weight spaces of ``N`` (:meth:`set_weights`, :meth:`set_nblock`),
+    the keys of the generators, the parameter rows of the unknowns
+    ``f_i(p) m`` at ``k`` (:meth:`set_rows`, :meth:`set_var`), the OPEs of
+    the generators and the relations; the actions on ``M`` and ``N`` and
+    the brackets of ``U`` through the methods ``_engine_act(side, key,
+    mode, k)`` (``None`` beyond the cap, else a list ``(key, c)`` with the
+    exact support and ``c`` mod ``p``) and ``_engine_bracket(B, A)`` of
+    ``owner``.
+
+    EXAMPLES:
+
+    One generator of weight 1 acting by zero, ``M`` and ``N`` one key of
+    weight 0, one unknown ``f_0(0)`` with parameter row ``(1, 2)``; the
+    relation ``G_0`` at the modes 0 (a row), 1 (zero) and -1 (beyond the
+    cap 0)::
+
+        sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+        sage: class Owner:
+        ....:     def _engine_act(self, side, key, mode, k):
+        ....:         return []
+        ....:     def _engine_bracket(self, B, A):
+        ....:         return []
+        sage: E = Ext1Parts_(Owner(), 7, 2, 1, 0, 0, True, [1])
+        sage: E.set_ukey(0, 1, 0, 0, 1, 0, 0)
+        sage: E.set_weights([0], [0]); E.set_nblock(0, [0]); E.set_gen_keys([0])
+        sage: import numpy as np
+        sage: E.set_rows(np.array([[1, 2]], dtype=np.uint64)); E.set_var(0, 0, 0, 0, 0)
+        sage: E.set_relations([[(0, 3)]])
+        sage: st, out = E.equations([(1, 0, 0, 0, 0, 0), (1, 0, 0, 1, 0, 0), (1, 0, 0, -1, 0, 0)])
+        sage: st, out[0]
+        ([2, 1, 0], ([0], array([[3, 6]], dtype=uint64)))
+
+    The commutator of ``G_0`` with itself at the modes 0, 0 (it acts by
+    zero, so the equation is zero)::
+
+        sage: E.equations([(0, 0, 0, 0, 0, 0)])[0]
+        [1]
+
+    An exception in a callback reaches the caller::
+
+        sage: class Bad(Owner):
+        ....:     def _engine_act(self, side, key, mode, k):
+        ....:         raise ValueError('no action')
+        sage: E = Ext1Parts_(Bad(), 7, 2, 1, 0, 0, True, [1])
+        sage: E.set_ukey(0, 1, 0, 0, 1, 0, 0)
+        sage: E.set_weights([0], [0]); E.set_nblock(0, [0]); E.set_gen_keys([0])
+        sage: E.set_rows(np.array([[1, 2]], dtype=np.uint64)); E.set_var(0, 0, 0, 0, 0)
+        sage: E.equations([(0, 0, 0, 0, 0, 0)])
+        Traceback (most recent call last):
+        ...
+        ValueError: no action
+    """
+    cdef Ext1Parts *e
+    cdef public object _owner
+    cdef public object _error
+    cdef size_t r
+
+    def __cinit__(self, owner, uint64_t p, size_t r, int64_t L, int64_t wmin, int64_t cap, rewrite, h):
+        cdef vector[int64_t] hv = h
+        self.e = new Ext1Parts(p, r, L, wmin, cap, bool(rewrite), hv)
+        self.r = r
+        self._owner = owner
+        self._error = None
+        self.e.set_callbacks(<void *>self, <ActCB>_e1_act, <BracketCB>_e1_bracket)
+
+    def __dealloc__(self):
+        del self.e
+
+    def set_ukey(self, uint32_t key, uint32_t length, int64_t i, int64_t a, int64_t hk,
+                 uint32_t suffix, uint32_t single):
+        """
+        The key ``key`` of ``U``: ``length`` factors, the first ``(i, a)``,
+        weight ``hk`` (scaled), the ids of ``key[1:]`` and of ``key[:1]``.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: E = Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]); E.set_ukey(3, 0, 0, 0, 0, 0, 0)
+        """
+        self.e.set_ukey(key, length, i, a, hk, suffix, single)
+
+    def set_weights(self, wM, wN):
+        """
+        The (scaled) weights of the keys of ``M`` and of ``N``, by id.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: E = Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]); E.set_weights([0, 1], [0])
+        """
+        cdef vector[int64_t] a = wM, b = wN
+        self.e.set_weights(a, b)
+
+    def set_nblock(self, int64_t w, keys):
+        """
+        The basis of the weight ``w`` of ``N`` (ids, in the order of the
+        rows of the blocks).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: E = Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]); E.set_weights([], [0, 0])
+            sage: E.set_nblock(0, [1, 0])
+        """
+        cdef vector[uint32_t] k = keys
+        self.e.set_nblock(w, k)
+
+    def set_gen_keys(self, keys):
+        """
+        The ids of the keys ``((i, 0),)`` of the generators.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).set_gen_keys([0])
+        """
+        cdef vector[uint32_t] k = keys
+        self.e.set_gen_keys(k)
+
+    def set_rows(self, rows):
+        """
+        The parameter rows (a C-contiguous ``uint64`` array with ``r``
+        columns).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: import numpy as np
+            sage: Ext1Parts_(None, 7, 2, 1, 0, 0, True, [1]).set_rows(np.zeros((3, 2), dtype=np.uint64))
+        """
+        cdef const uint64_t[:, ::1] mv = rows
+        if mv.shape[0] and <size_t>mv.shape[1] != self.r:
+            raise ValueError('the rows must have r columns')
+        self.e.set_rows(&mv[0, 0] if mv.shape[0] else NULL, mv.shape[0])
+
+    def set_var(self, int64_t i, int64_t p, uint32_t m, uint32_t k, uint32_t row):
+        """
+        The unknown ``f_i(p) m`` at ``k``: the parameter row ``row``.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: import numpy as np
+            sage: E = Ext1Parts_(None, 7, 2, 1, 0, 0, True, [1]); E.set_rows(np.zeros((1, 2), dtype=np.uint64))
+            sage: E.set_var(0, 0, 0, 0, 0)
+        """
+        self.e.set_var(i, p, m, k, row)
+
+    def set_ope(self, uint32_t i, uint32_t j, ope):
+        """
+        The OPE of the generators ``i`` and ``j``: for each ``k >= 0`` a
+        list ``(key of U, c)`` (the exact support, ``c`` mod ``p``).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).set_ope(0, 0, [[], [(0, 2)]])
+        """
+        cdef vector[SparseMod] v
+        for x in ope:
+            v.push_back(_sparse_mod_in(x))
+        self.e.set_ope(i, j, v)
+
+    def set_relations(self, rels):
+        """
+        The relations, as lists ``(key of U, c)``.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).set_relations([[(0, 1)]])
+        """
+        cdef vector[SparseMod] v
+        for x in rels:
+            v.push_back(_sparse_mod_in(x))
+        self.e.set_relations(v)
+
+    def clear_el_memo(self):
+        """
+        Forget the memo of the brackets' terms (kept for one batch).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).clear_el_memo()
+        """
+        self.e.clear_el_memo()
+
+    def memo_size(self):
+        """
+        The number of memoized ``f``-parts.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).memo_size()
+            0
+        """
+        return self.e.memo_size()
+
+    def equations(self, jobs):
+        """
+        The equations ``jobs``: ``(0, m, i, j, p, q)`` (the commutator of
+        the generators ``i``, ``j`` at the modes ``p``, ``q`` on ``m``) or
+        ``(1, m, ri, n, 0, 0)`` (the relation ``ri`` at the mode ``n``).
+        Returns ``(status, rows)``: status 0 (dropped: a term beyond the
+        cap), 1 (zero) or 2, and for status 2 ``(keys of N, array)``, the
+        nonzero rows of the equation (else ``None``).  See the class for
+        examples.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).equations([])
+            ([], [])
+        """
+        import numpy as np
+        cdef vector[E1Job] js
+        cdef E1Job J
+        cdef vector[int] status
+        cdef vector[vector[uint32_t]] keys
+        cdef vector[vector[uint64_t]] out
+        cdef uint64_t[:, ::1] mv
+        cdef size_t n, nk
+        for kind, m, i, j, p, q in jobs:
+            J.kind, J.m, J.i, J.j, J.p, J.q = kind, m, i, j, p, q
+            js.push_back(J)
+        self._error = None
+        try:
+            self.e.equations(js, <PollFn>_poll, status, keys, out)
+        except BaseException:
+            err, self._error = self._error, None
+            if err is not None:
+                raise err
+            raise
+        res = []
+        for n in range(status.size()):
+            if status[n] != 2:
+                res.append(None)
+                continue
+            nk = keys[n].size()
+            arr = np.empty((nk, self.r), dtype=np.uint64)
+            if nk and self.r:
+                mv = arr
+                memcpy(&mv[0, 0], out[n].data(), nk * self.r * sizeof(uint64_t))
+            res.append((list(keys[n]), arr))
+        return list(status), res

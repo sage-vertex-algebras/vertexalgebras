@@ -79,8 +79,9 @@ change.
   batches of vectors through their cover module's batch (for example a
   simple module found as a submodule of a quotient of a screening twist).
   Modulo a prime, the equations of the nonlinear OPEs and the relations
-  are built 4 times faster (Ext^1(P(5), W(5)): its first four such
-  batches in 6 minutes instead of 24).
+  are built in C++ (with the exact module actions still from Python):
+  Ext^1(P(5), W(5)) modulo a prime in 42 minutes instead of 12.7 hours,
+  with the same equations.
 
 ### Fixed
 

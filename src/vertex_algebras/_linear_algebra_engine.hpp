@@ -25,11 +25,14 @@
 #include <flint/nf_elem.h>
 #include <flint/nmod.h>
 #include <flint/nmod_mat.h>
+#include <flint/nmod_vec.h>
+#include <flint/fmpz.h>
 #include <flint/ulong_extras.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <map>
 #include <mutex>
@@ -1242,5 +1245,467 @@ inline NmodKernel nmod_kernel(int64_t nrows, int64_t ncols, uint64_t p,
     nmod_mat_clear(A);
     return out;
 }
+
+// ------------------------------------------------------------------------ //
+//  Ext^1 by definition: the f-parts modulo p                               //
+// ------------------------------------------------------------------------ //
+// The equations of module_ext_by_definition._Ext1Equations after the
+// reduction modulo a word-size prime p, as its Python methods compute them
+// (_F_compute, F, F_el, F_vec, act_N_sym, f, _N_matrix, _comm_eq, _rel_eq):
+// the same terms, so the same equations, dropped ones (a term beyond the
+// cap) included.  An f-part is a list of blocks (weight of N, matrix: one
+// row per basis key of N of that weight, one column per parameter) in
+// insertion order, never all zero.  The actions on M and N and the brackets
+// of U come from the caller through callbacks: exact supports (which terms
+// exist decides which further terms are computed, hence which equations
+// reach beyond the cap), coefficients mod p; memoized here.  Weights are
+// integers (scaled by a common denominator L; a mode n lowers the weight by
+// (n + 1) L).  Keys are ids given by the caller.  Coefficients: FLINT nmod;
+// exact integers (binomials, falling factorials) FLINT fmpz.
+using SparseMod = std::vector<std::pair<uint32_t, uint64_t>>;
+// callbacks: 0 done (out), 1 beyond the cap, -1 failed (the caller keeps
+// the reason: here CallbackFailed unwinds)
+using ActCB = int (*)(void *ctx, int side, uint32_t key, int64_t mode, uint32_t k, SparseMod &out);
+using BracketCB = int (*)(void *ctx, uint32_t B, uint32_t A, std::vector<SparseMod> &out);
+
+struct CallbackFailed : std::runtime_error {
+    CallbackFailed() : std::runtime_error("a callback of the engine failed") {}
+};
+
+class Ext1Parts {
+  public:
+    struct Beyond {};                                   // a term beyond the cap
+    struct Block {
+        int64_t w;
+        uint32_t nr;
+        std::vector<ulong> a;                           // nr x r, row major
+    };
+    using FPart = std::vector<Block>;
+    struct UKey {
+        uint32_t len = 0;
+        int64_t i = 0, a = 0, hk = 0;
+        uint32_t suffix = 0, single = 0;                // key[1:], key[:1]
+        bool set = false;
+    };
+    struct K4 {
+        uint64_t a, b, c, d;
+        bool operator==(const K4 &o) const { return a == o.a && b == o.b && c == o.c && d == o.d; }
+    };
+    struct K4Hash {
+        size_t operator()(const K4 &k) const {
+            uint64_t h = 1469598103934665603ULL;
+            auto mix = [&h](uint64_t x) { h ^= x + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
+            mix(k.a); mix(k.b); mix(k.c); mix(k.d);
+            return (size_t)h;
+        }
+    };
+    struct FEntry {
+        bool beyond;
+        FPart part;
+    };
+    struct AEntry {
+        bool beyond;
+        SparseMod v;
+    };
+    struct NEntry {
+        int state;                                      // 0 zero, 1 matrix, 2 beyond
+        int64_t w2;
+        uint32_t nr2, nc;
+        std::vector<ulong> A;                           // nr2 x nc
+    };
+    // an equation: kind 0 commutator (m, i, j, p, q), 1 relation (m, ri = i, n = j)
+    struct Job {
+        int kind;
+        uint32_t m;
+        int64_t i, j, p, q;
+    };
+
+    nmod_t mod;
+    size_t r;
+    int64_t L, wmin, cap;
+    bool rewrite;
+    std::vector<int64_t> h;
+    std::vector<UKey> ukeys;
+    std::vector<int64_t> wM, wN;
+    std::vector<uint32_t> npos;                         // N key -> row in its block
+    std::unordered_map<int64_t, std::vector<uint32_t>> nblock;
+    std::vector<uint32_t> gen_keys;                     // the key of ((i, 0),)
+    std::unordered_map<K4, uint32_t, K4Hash> var_row;
+    std::vector<ulong> rows;
+    std::vector<std::vector<SparseMod>> opes;           // i * ngens + j, over k
+    std::vector<SparseMod> relations;
+    void *ctx = nullptr;
+    ActCB act_cb = nullptr;
+    BracketCB bracket_cb = nullptr;
+    PollFn poll = nullptr;
+    unsigned long ops = 0;
+    std::unordered_map<K4, FEntry, K4Hash> fmemo, elmemo;
+    std::unordered_map<K4, AEntry, K4Hash> amemo;
+    std::unordered_map<K4, NEntry, K4Hash> nmemo;
+    std::unordered_map<uint64_t, std::vector<SparseMod>> brmemo;
+    std::unordered_map<K4, std::pair<bool, ulong>, K4Hash> binmemo;
+
+    Ext1Parts(uint64_t p, size_t r_, int64_t L_, int64_t wmin_, int64_t cap_, bool rewrite_,
+              const std::vector<int64_t> &h_)
+        : r(r_), L(L_), wmin(wmin_), cap(cap_), rewrite(rewrite_), h(h_) {
+        if (p < 2) throw std::invalid_argument("Ext1Parts: the modulus must be at least 2");
+        if (L_ < 1) throw std::invalid_argument("Ext1Parts: the scale must be positive");
+        nmod_init(&mod, p);
+        opes.resize(h.size() * h.size());
+    }
+
+    // ---- data from the caller
+    void set_ukey(uint32_t id, uint32_t len, int64_t i, int64_t a, int64_t hk, uint32_t suffix, uint32_t single) {
+        if (id >= ukeys.size()) ukeys.resize(id + 1);
+        UKey &u = ukeys[id];
+        u.len = len; u.i = i; u.a = a; u.hk = hk; u.suffix = suffix; u.single = single; u.set = true;
+    }
+    void set_weights(const std::vector<int64_t> &wm, const std::vector<int64_t> &wn) {
+        wM = wm;
+        wN = wn;
+        npos.assign(wn.size(), 0);
+    }
+    void set_nblock(int64_t w, const std::vector<uint32_t> &keys) {
+        for (size_t t = 0; t < keys.size(); ++t) {
+            if (keys[t] >= npos.size()) throw std::invalid_argument("Ext1Parts: unknown key of N");
+            npos[keys[t]] = (uint32_t)t;
+        }
+        nblock[w] = keys;
+    }
+    void set_gen_keys(const std::vector<uint32_t> &g) { gen_keys = g; }
+    void set_rows(const uint64_t *data, size_t nrows) {
+        rows.resize(nrows * r);
+        for (size_t t = 0; t < nrows * r; ++t) rows[t] = (ulong)(data[t] % mod.n);
+    }
+    void set_var(int64_t i, int64_t p, uint32_t m, uint32_t k, uint32_t row) {
+        if ((size_t)row * r > rows.size()) throw std::invalid_argument("Ext1Parts: row out of range");
+        var_row[K4{(uint64_t)i, (uint64_t)p, m, k}] = row;
+    }
+    void set_ope(uint32_t i, uint32_t j, const std::vector<SparseMod> &x) {
+        if ((size_t)i * h.size() + j >= opes.size()) throw std::invalid_argument("Ext1Parts: no such generators");
+        opes[(size_t)i * h.size() + j] = x;
+    }
+    void set_relations(const std::vector<SparseMod> &x) { relations = x; }
+    void set_callbacks(void *c, ActCB a, BracketCB b) {
+        ctx = c;
+        act_cb = a;
+        bracket_cb = b;
+    }
+    void clear_el_memo() { elmemo.clear(); }
+    size_t memo_size() const { return fmemo.size(); }
+
+    // ---- the equations: status 0 dropped (beyond the cap), 1 zero, 2 rows
+    // (keys[k]: the keys of N of the nonzero rows, rows[k]: those rows)
+    void equations(const std::vector<Job> &jobs, PollFn pl, std::vector<int> &status,
+                   std::vector<std::vector<uint32_t>> &keys, std::vector<std::vector<uint64_t>> &out) {
+        poll = pl;
+        status.assign(jobs.size(), 0);
+        keys.assign(jobs.size(), {});
+        out.assign(jobs.size(), {});
+        try {
+            for (size_t n = 0; n < jobs.size(); ++n) {
+                FPart e;
+                try {
+                    e = jobs[n].kind == 0 ? comm(jobs[n]) : F_el(relations.at(jobs[n].i), jobs[n].j, jobs[n].m);
+                } catch (const Beyond &) {
+                    status[n] = 0;
+                    continue;
+                }
+                if (e.empty()) {
+                    status[n] = 1;
+                    continue;
+                }
+                status[n] = 2;
+                for (const Block &b : e) {
+                    const std::vector<uint32_t> &ks = nblock.at(b.w);
+                    for (uint32_t t = 0; t < b.nr; ++t) {
+                        const ulong *row = b.a.data() + (size_t)t * r;
+                        if (_nmod_vec_is_zero(row, r)) continue;
+                        keys[n].push_back(ks[t]);
+                        for (size_t c = 0; c < r; ++c) out[n].push_back((uint64_t)row[c]);
+                    }
+                }
+            }
+        } catch (...) {
+            poll = nullptr;
+            throw;
+        }
+        poll = nullptr;
+    }
+
+  private:
+    void tick() {
+        if (poll && (++ops % 4096) == 0 && poll()) throw Interrupted();
+    }
+    // out += c s (blocks emptied are removed; new ones appended)
+    void adds(FPart &out, const FPart &s, ulong c) {
+        if (s.empty() || c == 0) return;
+        for (const Block &b : s) {
+            tick();
+            size_t n = (size_t)b.nr * r;
+            auto it = out.begin();
+            while (it != out.end() && it->w != b.w) ++it;
+            if (it == out.end()) {
+                Block nb{b.w, b.nr, std::vector<ulong>(n)};
+                _nmod_vec_scalar_mul_nmod(nb.a.data(), b.a.data(), (slong)n, c, mod);
+                if (!_nmod_vec_is_zero(nb.a.data(), (slong)n)) out.push_back(std::move(nb));
+            } else {
+                _nmod_vec_scalar_addmul_nmod(it->a.data(), b.a.data(), (slong)n, c, mod);
+                if (_nmod_vec_is_zero(it->a.data(), (slong)n)) out.erase(it);
+            }
+        }
+    }
+    FPart scale(const FPart &s, ulong c) {
+        FPart out;
+        if (c == 0) return out;
+        for (const Block &b : s) {
+            Block nb{b.w, b.nr, std::vector<ulong>(b.a.size())};
+            _nmod_vec_scalar_mul_nmod(nb.a.data(), b.a.data(), (slong)b.a.size(), c, mod);
+            out.push_back(std::move(nb));
+        }
+        return out;
+    }
+    // binomial(rr, k) (Sage's, rr any integer): false when it is 0, else its value mod p
+    bool binom(int64_t rr, int64_t k, ulong &c) {
+        if (k < 0 || (rr >= 0 && rr < k)) return false;
+        K4 t{(uint64_t)rr, (uint64_t)k, 0, 0};
+        auto it = binmemo.find(t);
+        if (it == binmemo.end()) {
+            fmpz_t b;
+            fmpz_init(b);
+            if (rr >= 0) {
+                fmpz_bin_uiui(b, (ulong)rr, (ulong)k);
+            } else {
+                fmpz_bin_uiui(b, (ulong)(k - rr - 1), (ulong)k);
+                if (k & 1) fmpz_neg(b, b);
+            }
+            ulong v = fmpz_fdiv_ui(b, mod.n);
+            fmpz_clear(b);
+            it = binmemo.emplace(t, std::make_pair(true, v)).first;
+        }
+        c = it->second.second;
+        return true;
+    }
+    // (-1)^a n (n - 1) ... (n - a + 1): false when it is 0, else its value mod p
+    bool signed_falling(int64_t n, int64_t a, ulong &c) {
+        if (n >= 0 && n < a) return false;
+        fmpz_t x;
+        fmpz_init(x);
+        fmpz_one(x);
+        for (int64_t t = 0; t < a; ++t) fmpz_mul_si(x, x, (slong)(n - t));
+        if (a & 1) fmpz_neg(x, x);
+        c = fmpz_fdiv_ui(x, mod.n);
+        fmpz_clear(x);
+        return true;
+    }
+    const UKey &ukey(uint32_t id) const {
+        if (id >= ukeys.size() || !ukeys[id].set) throw std::invalid_argument("Ext1Parts: unknown key of U");
+        return ukeys[id];
+    }
+    // key_(mode) k on M (side 0) or N (side 1)
+    const SparseMod &act(int side, uint32_t key, int64_t mode, uint32_t k) {
+        K4 t{(uint64_t)side, key, (uint64_t)mode, k};
+        auto it = amemo.find(t);
+        if (it == amemo.end()) {
+            AEntry e{false, {}};
+            int st = act_cb ? act_cb(ctx, side, key, mode, k, e.v) : -1;
+            if (st < 0) throw CallbackFailed();
+            e.beyond = st == 1;
+            for (auto &kv : e.v) kv.second %= mod.n;
+            it = amemo.emplace(t, std::move(e)).first;
+        }
+        if (it->second.beyond) throw Beyond();
+        return it->second.v;
+    }
+    const std::vector<SparseMod> &bracket(uint32_t B, uint32_t A) {
+        uint64_t t = ((uint64_t)B << 32) | A;
+        auto it = brmemo.find(t);
+        if (it == brmemo.end()) {
+            std::vector<SparseMod> v;
+            if (!bracket_cb || bracket_cb(ctx, B, A, v) != 0) throw CallbackFailed();
+            for (auto &x : v)
+                for (auto &kv : x) kv.second %= mod.n;
+            it = brmemo.emplace(t, std::move(v)).first;
+        }
+        return it->second;
+    }
+    // f_i(p) m: the parameter rows of the unknowns (i, p, m, k), k of N
+    FPart f(int64_t i, int64_t p, uint32_t m) {
+        int64_t tw = wM.at(m) + h.at(i) - (p + 1) * L;
+        if (tw > cap) throw Beyond();
+        FPart out;
+        auto it = nblock.find(tw);
+        if (it == nblock.end()) return out;
+        const std::vector<uint32_t> &ks = it->second;
+        std::vector<int64_t> rid(ks.size(), -1);
+        bool any = false;
+        for (size_t t = 0; t < ks.size(); ++t) {
+            auto jt = var_row.find(K4{(uint64_t)i, (uint64_t)p, m, ks[t]});
+            if (jt != var_row.end()) {
+                rid[t] = jt->second;
+                any = true;
+            }
+        }
+        if (!any) return out;
+        Block b{tw, (uint32_t)ks.size(), std::vector<ulong>(ks.size() * r, 0)};
+        for (size_t t = 0; t < ks.size(); ++t)
+            if (rid[t] >= 0)
+                std::copy(rows.begin() + rid[t] * r, rows.begin() + (rid[t] + 1) * r, b.a.begin() + t * r);
+        out.push_back(std::move(b));
+        return out;
+    }
+    const FPart &F(uint32_t key, int64_t n, uint32_t m) {
+        K4 t{key, (uint64_t)n, m, 0};
+        auto it = fmemo.find(t);
+        if (it != fmemo.end()) {
+            if (it->second.beyond) throw Beyond();
+            return it->second.part;
+        }
+        FPart res;
+        try {
+            res = F_compute(key, n, m);
+        } catch (const Beyond &) {
+            fmemo.emplace(t, FEntry{true, {}});
+            throw;
+        }
+        return fmemo.emplace(t, FEntry{false, std::move(res)}).first->second.part;
+    }
+    FPart F_vec(uint32_t key, int64_t n, const SparseMod &vec) {
+        FPart out;
+        for (const auto &kv : vec) adds(out, F(key, n, kv.first), kv.second);
+        return out;
+    }
+    FPart F_el(const SparseMod &x, int64_t n, uint32_t m) {
+        FPart out;
+        for (const auto &kv : x) {
+            const FPart &s = F(kv.first, n, m);
+            if (!s.empty()) adds(out, s, kv.second);
+        }
+        return out;
+    }
+    // F_el of the k-th bracket of (B, A), memoized until clear_el_memo
+    const FPart &F_el_bracket(const SparseMod &x, uint32_t B, uint32_t A, int64_t k, int64_t n, uint32_t m) {
+        K4 t{((uint64_t)B << 32) | A, (uint64_t)k, (uint64_t)n, m};
+        auto it = elmemo.find(t);
+        if (it != elmemo.end()) {
+            if (it->second.beyond) throw Beyond();
+            return it->second.part;
+        }
+        FPart res;
+        try {
+            res = F_el(x, n, m);
+        } catch (const Beyond &) {
+            elmemo.emplace(t, FEntry{true, {}});
+            throw;
+        }
+        return elmemo.emplace(t, FEntry{false, std::move(res)}).first->second.part;
+    }
+    // key_(mode) on the weight w of N, on the bases of the blocks
+    const NEntry &nmat(uint32_t key, int64_t mode, int64_t w) {
+        K4 t{key, (uint64_t)mode, (uint64_t)w, 0};
+        auto it = nmemo.find(t);
+        if (it == nmemo.end()) {
+            NEntry e{0, 0, 0, 0, {}};
+            try {
+                const std::vector<uint32_t> ks = nblock.at(w);
+                int64_t w2 = w + ukey(key).hk - (mode + 1) * L;
+                std::vector<SparseMod> cols;
+                for (uint32_t k : ks) cols.push_back(act(1, key, mode, k));
+                auto jt = nblock.find(w2);
+                if (jt != nblock.end()) {
+                    e.w2 = w2;
+                    e.nr2 = (uint32_t)jt->second.size();
+                    e.nc = (uint32_t)ks.size();
+                    e.A.assign((size_t)e.nr2 * e.nc, 0);
+                    bool any = false;
+                    for (size_t j = 0; j < cols.size(); ++j)
+                        for (const auto &kv : cols[j]) {
+                            e.A[(size_t)npos.at(kv.first) * e.nc + j] = (ulong)kv.second;
+                            any = any || kv.second != 0;
+                        }
+                    e.state = any ? 1 : 0;
+                }
+            } catch (const Beyond &) {
+                e.state = 2;
+            }
+            it = nmemo.emplace(t, std::move(e)).first;
+        }
+        if (it->second.state == 2) throw Beyond();
+        return it->second;
+    }
+    FPart act_N_sym(uint32_t key, int64_t mode, const FPart &sym) {
+        FPart out;
+        for (const Block &b : sym) {
+            const NEntry &e = nmat(key, mode, b.w);
+            if (e.state == 0) continue;
+            FPart x(1);
+            x[0] = Block{e.w2, e.nr2, std::vector<ulong>((size_t)e.nr2 * r, 0)};
+            for (uint32_t i2 = 0; i2 < e.nr2; ++i2)
+                for (uint32_t j = 0; j < e.nc; ++j) {
+                    ulong a = e.A[(size_t)i2 * e.nc + j];
+                    if (a) _nmod_vec_scalar_addmul_nmod(x[0].a.data() + (size_t)i2 * r, b.a.data() + (size_t)j * r,
+                                                        (slong)r, a, mod);
+                }
+            tick();
+            adds(out, x, 1);
+        }
+        return out;
+    }
+    FPart F_compute(uint32_t key, int64_t n, uint32_t m) {
+        const UKey u = ukey(key);
+        FPart out;
+        if (u.len == 0) return out;
+        int64_t w = wM.at(m);
+        if (w + u.hk - (n + 1) * L < wmin) return out;
+        if (u.len == 1) {
+            ulong c = 1;
+            if (u.a && !signed_falling(n, u.a, c)) return out;
+            return scale(f(u.i, n - u.a, m), c);
+        }
+        uint32_t A = u.single, B = u.suffix;
+        int64_t hA = h.at(u.i) + u.a * L, hB = ukey(B).hk;
+        for (int64_t j = 0; w + hB - (n + j + 1) * L >= wmin; ++j) {        // A_(-j-1) B_(n+j)
+            int64_t q = n + j;
+            adds(out, act_N_sym(A, -j - 1, F(B, q, m)), 1);
+            adds(out, F_vec(A, -j - 1, act(0, B, q, m)), 1);
+        }
+        for (int64_t j = 0; w + hA - (j + 1) * L >= wmin; ++j) {            // B_(n-j-1) A_(j)
+            int64_t rr = n - j - 1;
+            if (rewrite && w + hA - (j + 1) * L > cap) {
+                adds(out, act_N_sym(A, j, F(B, rr, m)), 1);
+                adds(out, F_vec(A, j, act(0, B, rr, m)), 1);
+                const std::vector<SparseMod> &br = bracket(B, A);
+                for (size_t k = 0; k < br.size(); ++k) {
+                    ulong c;
+                    if (br[k].empty() || !binom(rr, (int64_t)k, c)) continue;
+                    adds(out, F_el_bracket(br[k], B, A, (int64_t)k, rr + j - (int64_t)k, m), c);
+                }
+            } else {
+                adds(out, act_N_sym(B, rr, F(A, j, m)), 1);
+                adds(out, F_vec(B, rr, act(0, A, j, m)), 1);
+            }
+        }
+        return out;
+    }
+    FPart comm(const Job &J) {
+        uint32_t m = J.m;
+        int64_t i = J.i, j = J.j, p = J.p, q = J.q;
+        uint32_t Gi = gen_keys.at(i), Gj = gen_keys.at(j);
+        ulong minus = nmod_neg(1, mod);
+        FPart e;
+        adds(e, act_N_sym(Gi, p, f(j, q, m)), 1);
+        adds(e, F_vec(Gi, p, act(0, Gj, q, m)), 1);
+        adds(e, act_N_sym(Gj, q, f(i, p, m)), minus);
+        adds(e, F_vec(Gj, q, act(0, Gi, p, m)), minus);
+        const std::vector<SparseMod> &op = opes.at((size_t)i * h.size() + j);
+        for (size_t k = 0; k < op.size(); ++k) {
+            if (op[k].empty()) continue;
+            ulong c = 0;
+            if (binom(p, (int64_t)k, c)) c = nmod_neg(c, mod);
+            adds(e, F_el(op[k], p + q - (int64_t)k, m), c);
+        }
+        return e;
+    }
+};
 
 }  // namespace vae
