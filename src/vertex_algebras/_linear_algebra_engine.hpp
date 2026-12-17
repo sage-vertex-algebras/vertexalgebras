@@ -1339,7 +1339,7 @@ class Ext1Parts {
     BracketCB bracket_cb = nullptr;
     PollFn poll = nullptr;
     unsigned long ops = 0;
-    std::unordered_map<K4, FEntry, K4Hash> fmemo, elmemo;
+    std::unordered_map<K4, FEntry, K4Hash> fmemo;
     std::unordered_map<K4, AEntry, K4Hash> amemo;
     std::unordered_map<K4, NEntry, K4Hash> nmemo;
     std::unordered_map<uint64_t, std::vector<SparseMod>> brmemo;
@@ -1391,8 +1391,26 @@ class Ext1Parts {
         act_cb = a;
         bracket_cb = b;
     }
-    void clear_el_memo() { elmemo.clear(); }
     size_t memo_size() const { return fmemo.size(); }
+    // sizes: f-parts memoized, their blocks, rows, zero rows, entries;
+    // actions memoized and their terms; matrices of N; brackets
+    std::vector<uint64_t> memo_stats() const {
+        std::vector<uint64_t> v(9, 0);
+        v[0] = fmemo.size();
+        for (const auto &kv : fmemo)
+            for (const Block &b : kv.second.part) {
+                v[1] += 1;
+                v[2] += b.nr;
+                for (uint32_t t = 0; t < b.nr; ++t)
+                    if (_nmod_vec_is_zero(b.a.data() + (size_t)t * r, (slong)r)) v[3] += 1;
+                v[4] += b.a.size();
+            }
+        v[5] = amemo.size();
+        for (const auto &kv : amemo) v[6] += kv.second.v.size();
+        v[7] = nmemo.size();
+        v[8] = brmemo.size();
+        return v;
+    }
 
     // ---- the equations: status 0 dropped (beyond the cap), 1 zero, 2 rows
     // (keys[k]: the keys of N of the nonzero rows, rows[k]: those rows)
@@ -1583,23 +1601,6 @@ class Ext1Parts {
         }
         return out;
     }
-    // F_el of the k-th bracket of (B, A), memoized until clear_el_memo
-    const FPart &F_el_bracket(const SparseMod &x, uint32_t B, uint32_t A, int64_t k, int64_t n, uint32_t m) {
-        K4 t{((uint64_t)B << 32) | A, (uint64_t)k, (uint64_t)n, m};
-        auto it = elmemo.find(t);
-        if (it != elmemo.end()) {
-            if (it->second.beyond) throw Beyond();
-            return it->second.part;
-        }
-        FPart res;
-        try {
-            res = F_el(x, n, m);
-        } catch (const Beyond &) {
-            elmemo.emplace(t, FEntry{true, {}});
-            throw;
-        }
-        return elmemo.emplace(t, FEntry{false, std::move(res)}).first->second.part;
-    }
     // key_(mode) on the weight w of N, on the bases of the blocks
     const NEntry &nmat(uint32_t key, int64_t mode, int64_t w) {
         K4 t{key, (uint64_t)mode, (uint64_t)w, 0};
@@ -1669,22 +1670,35 @@ class Ext1Parts {
             adds(out, act_N_sym(A, -j - 1, F(B, q, m)), 1);
             adds(out, F_vec(A, -j - 1, act(0, B, q, m)), 1);
         }
+        // the brackets' terms C(rr, k) (B_(k) A)_(rr+j-k): rr + j - k = n - 1 - k
+        // for every j, so one F_el per k with the binomials summed over j
+        const std::vector<SparseMod> *br = nullptr;
+        std::vector<ulong> bc;
+        std::vector<char> bany;
         for (int64_t j = 0; w + hA - (j + 1) * L >= wmin; ++j) {            // B_(n-j-1) A_(j)
             int64_t rr = n - j - 1;
             if (rewrite && w + hA - (j + 1) * L > cap) {
                 adds(out, act_N_sym(A, j, F(B, rr, m)), 1);
                 adds(out, F_vec(A, j, act(0, B, rr, m)), 1);
-                const std::vector<SparseMod> &br = bracket(B, A);
-                for (size_t k = 0; k < br.size(); ++k) {
+                if (!br) {
+                    br = &bracket(B, A);
+                    bc.assign(br->size(), 0);
+                    bany.assign(br->size(), 0);
+                }
+                for (size_t k = 0; k < br->size(); ++k) {
                     ulong c;
-                    if (br[k].empty() || !binom(rr, (int64_t)k, c)) continue;
-                    adds(out, F_el_bracket(br[k], B, A, (int64_t)k, rr + j - (int64_t)k, m), c);
+                    if ((*br)[k].empty() || !binom(rr, (int64_t)k, c)) continue;
+                    bc[k] = nmod_add(bc[k], c, mod);
+                    bany[k] = 1;
                 }
             } else {
                 adds(out, act_N_sym(B, rr, F(A, j, m)), 1);
                 adds(out, F_vec(B, rr, act(0, A, j, m)), 1);
             }
         }
+        if (br)
+            for (size_t k = 0; k < br->size(); ++k)
+                if (bany[k]) adds(out, F_el((*br)[k], n - 1 - (int64_t)k, m), bc[k]);
         return out;
     }
     FPart comm(const Job &J) {

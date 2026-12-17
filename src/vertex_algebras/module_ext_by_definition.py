@@ -595,10 +595,10 @@ class _Ext1Equations:
             sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
             sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
             sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
-            sage: e._reset(); e._num is None, e._F, e._Fel, e._cmod
-            (True, {}, {}, {})
+            sage: e._reset(); e._num is None, e._F, e._cmod
+            (True, {}, {})
         """
-        self._num, self._F, self._Fel, self._cmod, self._Nmat = None, {}, {}, {}, {}
+        self._num, self._F, self._cmod, self._Nmat = None, {}, {}, {}
         self._fx = None
         self._idx_red = self._rows_red = None
         self.field = QQ
@@ -1147,20 +1147,27 @@ class _Ext1Equations:
             self._adds(out, self.F_vec(A, -j - 1, self.act_M(B, q, {m: QQ(1)})))
             j += 1
         j = 0
+        brs = None                                        # k -> sum over j of C(r, k)
         while w + hA - j - 1 >= self.wmin:                # B_(n-j-1) A_(j)
             r = n - j - 1
             if self.rewrite and w + hA - j - 1 > self.cap:
-                # B_(r) A_(j) = A_(j) B_(r) + sum_k C(r, k) (B_(k) A)_(r+j-k)
+                # B_(r) A_(j) = A_(j) B_(r) + sum_k C(r, k) (B_(k) A)_(r+j-k), and
+                # r + j - k = n - 1 - k for every j: the brackets' terms once per k, below
                 self._adds(out, self.act_N_sym(A, j, self.F(B, r, m)))
                 self._adds(out, self.F_vec(A, j, self.act_M(B, r, {m: QQ(1)})))
-                for k, x in enumerate(self.bracket(B, A)):
+                if brs is None:
+                    br, brs = self.bracket(B, A), {}
+                for k, x in enumerate(br):
                     c = binomial(ZZ(r), k)
                     if x and c:
-                        self._adds(out, self.F_el(x, r + j - k, m, memo=(B, A, k)), c)
+                        brs[k] = brs.get(k, 0) + c
             else:
                 self._adds(out, self.act_N_sym(B, r, self.F(A, j, m)))
                 self._adds(out, self.F_vec(B, r, self.act_M(A, j, {m: QQ(1)})))
             j += 1
+        if brs:
+            for k, c in brs.items():
+                self._adds(out, self.F_el(br[k], n - 1 - k, m), c)
         return out
 
     def bracket(self, B, A):
@@ -1182,12 +1189,9 @@ class _Ext1Equations:
                                           for x in self.U.monomial(B).ope(self.U.monomial(A))]
         return r
 
-    def F_el(self, d, n, m, memo=None):
+    def F_el(self, d, n, m):
         r"""
-        The ``f``-part of ``x_(n) (0, m)``, ``x`` a raw dict of ``U``;
-        memoized when ``memo`` names ``x`` (a hashable label, the same for
-        the same ``x``), until :meth:`compute` clears the memo after each
-        batch (kept for the whole run, it outgrows the memo of :meth:`F`).
+        The ``f``-part of ``x_(n) (0, m)``, ``x`` a raw dict of ``U``.
 
         TESTS::
 
@@ -1197,36 +1201,17 @@ class _Ext1Equations:
             sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
             sage: e.F_el({((0, 0),): 2, (): 1}, 1, ((), 0))
             {(0, 1, ((), 0), ((), 0)): {((), 0): 2}}
-            sage: r = e.F_el({((0, 0),): 2, (): 1}, 1, ((), 0), memo='x')
-            sage: e.F_el({}, 1, ((), 0), memo='x') is r
-            True
         """
-        if memo is None:
-            out = {}
-            for key, c in d.items():
-                self._adds(out, self.F(key, n, m), c)
-            return out
-        t = (memo, n, m)
-        r = self._Fel.get(t)
-        if r is not None:
-            if r is _Beyond:
-                raise _Beyond
-            return r
         out = {}
         memo, F, adds = self._F, self.F, self._adds
-        try:
-            for key, c in d.items():
-                s = memo.get((key, n, m))      # inlined F (most parts are empty)
-                if s is None:
-                    s = F(key, n, m)
-                elif s is _Beyond:
-                    raise _Beyond
-                if s:
-                    adds(out, s, c)
-        except _Beyond:
-            self._Fel[t] = _Beyond
-            raise
-        self._Fel[t] = out
+        for key, c in d.items():
+            s = memo.get((key, n, m))          # inlined F (most parts are empty)
+            if s is None:
+                s = F(key, n, m)
+            elif s is _Beyond:
+                raise _Beyond
+            if s:
+                adds(out, s, c)
         return out
 
     def ope(self, i, j):
@@ -1581,7 +1566,7 @@ class _Ext1Equations:
                 rows, rids = self._engine_batch(stage, m)
             else:
                 eqs, ids = thunk()
-                self._Fel = {}
+                self._cmod = {}                 # the coefficients of one batch
                 if R is not None:
                     rows, rids = [], []
                     for e, eid in zip(eqs, ids):
@@ -1686,7 +1671,7 @@ class _Ext1Equations:
             if a.any():
                 rows[piv] = a
         self._num, self._idx_red, self._rows_red = p, idx, rows
-        self._F, self._Fel, self._cmod, self._Nmat = {}, {}, {}, {}                                # the symbolic memo is useless now
+        self._F, self._cmod, self._Nmat = {}, {}, {}                                # the symbolic memo is useless now
         Pi = matrix(K, Vw, r)
         for v in range(Vw):
             a = rows.get(v)
@@ -1900,7 +1885,7 @@ class _Ext1Equations:
         jobs = [(0, mid, eid[2], eid[3], int(eid[4]), int(eid[5])) if eid[0] == 'comm'
                 else (1, mid, eid[2], int(eid[3]), 0, 0) for eid in ids]
         status, out = self._fx.equations(jobs)
-        self._fx.clear_el_memo()
+        self._cmod = {}                         # the coefficients of one batch
         rows, rids = [], []
         for eid, st, o in zip(ids, status, out):
             kind = eid[0]
@@ -2105,7 +2090,7 @@ class _Ext1Equations:
             return False, 'a coboundary fails a first stage equation'
         if nbad:
             return False, 'more primes needed: the lift fails %d first stage equations' % nbad
-        self._F, self._Fel, self._Nmat = {}, {}, {}
+        self._F, self._Nmat = {}, {}
         # 2. the independent equations of the last stage, exactly
         rk = len(ids)
         Erows = {n: [] for n in range(rk)}
@@ -2119,7 +2104,7 @@ class _Ext1Equations:
                 a = np.array([QQ(x) for x in Zint[v]], dtype=object)
                 if any(a):
                     rows[v] = a
-            self._rows_red, self._F, self._Fel, self._Nmat = rows, {}, {}, {}
+            self._rows_red, self._F, self._Nmat = rows, {}, {}
             for eid, nks in byeid.items():
                 e = dict(self._rows_of(self._eq(eid)))
                 for n, k in nks:

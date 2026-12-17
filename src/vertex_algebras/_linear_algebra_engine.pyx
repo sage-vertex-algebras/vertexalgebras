@@ -1385,8 +1385,8 @@ cdef extern from "_linear_algebra_engine.hpp" namespace "vae":
         void set_ope(uint32_t, uint32_t, const vector[SparseMod] &) except +_raise_error
         void set_relations(const vector[SparseMod] &) except +_raise_error
         void set_callbacks(void *, ActCB, BracketCB)
-        void clear_el_memo()
         size_t memo_size()
+        vector[uint64_t] memo_stats()
         void equations(const vector[E1Job] &, PollFn, vector[int] &, vector[vector[uint32_t]] &,
                        vector[vector[uint64_t]] &) except +_raise_error
 
@@ -1613,17 +1613,6 @@ cdef class Ext1Parts_:
             v.push_back(_sparse_mod_in(x))
         self.e.set_relations(v)
 
-    def clear_el_memo(self):
-        """
-        Forget the memo of the brackets' terms (kept for one batch).
-
-        EXAMPLES::
-
-            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
-            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).clear_el_memo()
-        """
-        self.e.clear_el_memo()
-
     def memo_size(self):
         """
         The number of memoized ``f``-parts.
@@ -1635,6 +1624,22 @@ cdef class Ext1Parts_:
             0
         """
         return self.e.memo_size()
+
+    def memo_stats(self):
+        """
+        A dictionary of the sizes of the memos: ``f``-parts (``parts``),
+        their blocks, rows, zero rows and entries; actions and their terms;
+        matrices of ``N``; brackets.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._linear_algebra_engine import Ext1Parts_
+            sage: Ext1Parts_(None, 7, 1, 1, 0, 0, True, [1]).memo_stats()['parts']
+            0
+        """
+        v = self.e.memo_stats()
+        return dict(zip(['parts', 'blocks', 'rows', 'zero_rows', 'entries', 'actions',
+                         'action_terms', 'matrices', 'brackets'], v))
 
     def equations(self, jobs):
         """
