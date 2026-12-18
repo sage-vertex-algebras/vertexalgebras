@@ -60,6 +60,10 @@ change.
   a simple top this is the simple module; for a non-simple top it can be a
   projective cover, for example P(0) of the triplet algebras W(2) and
   W(2, 3) from a Jordan block of L_0 on the top.
+- `VERTEX_ALGEBRAS_INTERN=1`: the C++ engine of induced modules over the
+  rationals stores each distinct coefficient of its caches once, packed
+  (about 2.5 times less memory, about 15% slower), for modules too large for
+  memory. Results do not depend on it.
 
 ### Changed
 
