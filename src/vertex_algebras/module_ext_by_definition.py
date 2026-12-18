@@ -1554,7 +1554,22 @@ class _Ext1Equations:
         nrows, bad, bound, last = 0, 0, Vw - dim_piB, None
         R = None
         done = []                                        # the batches imposed: (stage, m)
+        # rows not yet inserted into S: a batch of n rows lowers the bound by
+        # at most n, so while fewer rows wait than the last bound, no batch
+        # can reach 0 (the early stop is the same) and they are inserted
+        # together, with one exact solve instead of one per batch (Ext^1 of
+        # W(2,3), P(1) and W(7) exactly: 1399 -> 1118 s, the same equations)
+        waiting = []
+
+        def insert_waiting():
+            if waiting:
+                S.insert_many(waiting, greedy=False)
+                waiting.clear()
+            return Vw - S.pivot_count_below(Vw) - dim_piB
+
         for stage, m, thunk in self._batches():
+            if last is not None and stage != last[0] and R is None:
+                bound = insert_waiting()
             if last is not None and stage != last[0] and K is not QQ:
                 R = self._reduce(S, SB, cobs, idx, V, Vw, K)
                 del S
@@ -1599,12 +1614,17 @@ class _Ext1Equations:
                         dot[a] = dot.get(a, 0) + c * x
                 bad += any(dot.values())
             nrows += len(rows)
-            if rows:
-                S.insert_many(rows, greedy=False)
-            bound = Vw - S.pivot_count_below(Vw) - dim_piB
+            waiting.extend(rows)
+            if len(waiting) < bound:
+                self._say('%s m weight %s: %d rows, bound %d (%d rows waiting)'
+                          % (stage, self.wM[m], nrows, bound, len(waiting)))
+                continue
+            bound = insert_waiting()
             self._say('%s m weight %s: %d rows, bound %d' % (stage, self.wM[m], nrows, bound))
             if early_stop and bound == 0:
                 break
+        if R is None:
+            bound = insert_waiting()
         if bad:
             raise RuntimeError('a coboundary fails {} equations: the modules or the '
                                'presentation are inconsistent'.format(bad))

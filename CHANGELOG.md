@@ -84,9 +84,10 @@ change.
   with the same equations and peak memory (about 30 GB).
   Over QQ, the bound after each batch of equations is counted without an
   echelon form, and spans keep an exact basis of their annihilator for
-  larger codimensions, updated by a correction of the rank of each batch:
-  Ext^1(P(1), W(7)) exactly in 23 minutes, about 2.8 times faster, with
-  half the peak memory (13 GB).
+  larger codimensions, updated by a correction of the rank of each batch;
+  the equations of several batches are inserted together while they
+  cannot bring the bound to 0: Ext^1(P(1), W(7)) exactly in 19 minutes,
+  about 3.5 times faster, with half the peak memory (12 GB).
 
 ### Fixed
 
