@@ -108,6 +108,10 @@ change.
 
 - The reduced echelon rows of a span read straight after a batch switched it
   to the dense backend raised an `AttributeError` (internal `_Block.rows()`).
+- Presentations split by a horizontal grading: `P.relations(w)` without a
+  grade raised `ValueError` instead of returning the relations of all
+  grades, and checking a morphism out of such a presentation
+  (`P.hom(images, check_weight=w)`) raised a `TypeError`.
 
 ## [0.1.0a6] - 2026-11-30
 

@@ -379,8 +379,25 @@ class PresentedVertexAlgebra(QuotientVertexAlgebra):
             :L L L: + 93/64*:dL dL: - 33/16*:d^2L L: - 9/128*d^4L
             sage: r.parent() is P.ambient(), S(P(r)) == 0
             (True, True)
+
+        A presentation split by a horizontal grading (the lattice charge):
+        without ``horizontal_grade``, the relations of all grades::
+
+            sage: import vertex_algebras as va
+            sage: L = va.Lattice(QQ, matrix([[4]])); J = L.J(0)
+            sage: L = L.with_conformal_vector(J.no(J)/8).with_horizontal_grading('lattice')
+            sage: J, ep, em = L.gens()
+            sage: S = L.subalgebra([ep, em], names=['a', 'b'], horizontal_grading='ambient')
+            sage: P = S.presentation()
+            sage: len(P.relations(3)) == sum(len(P.relations(3, g)) for g in (-2, -1, 0, 1, 2))
+            True
         """
-        return self._I.weight_space(weight, horizontal_grade).basis()
+        I = self._I
+        if horizontal_grade is None and getattr(I, '_grading', None) is not None:
+            U = self.ambient()
+            grades = sorted({U._grade_key(k) for k in U.weight_space(weight).basis_keys()})
+            return [r for G in grades for r in I.weight_space(weight, U._grade_out(G)).basis()]
+        return I.weight_space(weight, horizontal_grade).basis()
 
     def _realize(self, x):
         r"""

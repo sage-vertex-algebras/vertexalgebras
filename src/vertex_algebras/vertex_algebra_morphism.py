@@ -973,6 +973,18 @@ class VertexAlgebraMorphism(Morphism):
             sage: I = V.ideal([V.find_singular(4)[0]])
             sage: len(VertexAlgebraMorphism._ideal_basis(I, 4))
             1
+
+        A presentation split by a horizontal grading (the lattice charge)::
+
+            sage: L = va.Lattice(QQ, matrix([[4]])); J = L.J(0)
+            sage: L = L.with_conformal_vector(J.no(J)/8).with_horizontal_grading('lattice')
+            sage: J, ep, em = L.gens()
+            sage: S = L.subalgebra([ep, em], names=['a', 'b'], horizontal_grading='ambient')
+            sage: P = S.presentation(); I = P.defining_ideal()
+            sage: len(VertexAlgebraMorphism._ideal_basis(I, 3)) == len(P.relations(3))
+            True
+            sage: P.hom(list(S.gens()), S, check_weight=3).checked_up_to_weight()
+            3
         """
         V = I.ambient()
         try:
@@ -982,7 +994,7 @@ class VertexAlgebraMorphism(Morphism):
         grades = {V._grade_key(k) for k in V.weight_space(w).basis_keys()}
         out = []
         for G in grades:
-            out.extend(I.weight_space(w, V.horizontal_grading_group()(G)).basis())
+            out.extend(I.weight_space(w, V._grade_out(G)).basis())
         return out
 
     def _check_lattice(self):
