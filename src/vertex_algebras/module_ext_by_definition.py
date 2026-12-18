@@ -1601,7 +1601,7 @@ class _Ext1Equations:
             nrows += len(rows)
             if rows:
                 S.insert_many(rows, greedy=False)
-            bound = Vw - sum(1 for p in S.pivots() if p < Vw) - dim_piB
+            bound = Vw - S.pivot_count_below(Vw) - dim_piB
             self._say('%s m weight %s: %d rows, bound %d' % (stage, self.wM[m], nrows, bound))
             if early_stop and bound == 0:
                 break

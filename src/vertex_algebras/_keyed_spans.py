@@ -62,7 +62,8 @@ DENSE_FILL = 0.05
 #: algebra W(3) (spans of codimension 110-180 in up to 7800 keys) 3.5x
 #: faster with half the memory (degree bound 24: 399 -> 114 s, 4.4 -> 2.0
 #: GB; 1024 / 2048 are slower again); the W(2) induction closures unchanged
-#: or faster (P(1) to depth 4: 17.5 -> 15.5 s).
+#: or faster (P(1) to depth 4: 17.5 -> 15.5 s).  Up to twice this when the
+#: codimension is at most the dimension of the span (:func:`_annihilator_fits`).
 ANNIHILATOR_MAX = 512
 
 #: :meth:`_Block._annihilator_insert_many` multiplies the batch by the
@@ -222,6 +223,75 @@ def _kernel_columns(M):
         ((3, 1), True)
     """
     return _kernel_and_echelon(M)[0]
+
+
+def _annihilator_fits(codim, rank):
+    r"""
+    Whether a dense block over ``QQ`` whose span has dimension ``rank`` and
+    codimension ``codim`` in its keys keeps an exact basis of its
+    annihilator: ``codim`` at most :data:`ANNIHILATOR_MAX`, or at most twice
+    that and at most ``rank``.  Each batch then costs a product by the
+    annihilator and a correction of the rank of the batch
+    (:func:`_times_kernel`), instead of an exact solve for the whole block:
+    Ext^1 by definition of the triplet algebra W(2,3), P(1) and W(7),
+    exactly (codimension 650 -> 590 in about 1580 keys, a solve of 20 s per
+    batch before): 2273 -> 1360 s, 15.8 -> 12.5 GB (2026-12-18).  Nearly
+    empty spans (codimension 994 in 1002 keys, batches of 200 vectors) are
+    cheaper by elimination (the subalgebra states of ``smoke_subalgebra_state``:
+    8 -> 19 s with a plain limit of 1024).
+
+    EXAMPLES::
+
+        sage: from vertex_algebras._keyed_spans import _annihilator_fits, ANNIHILATOR_MAX
+        sage: ANNIHILATOR_MAX
+        512
+        sage: _annihilator_fits(500, 0), _annihilator_fits(600, 950), _annihilator_fits(994, 8), _annihilator_fits(1100, 5000)
+        (True, True, False, False)
+    """
+    return codim <= ANNIHILATOR_MAX or (codim <= 2 * ANNIHILATOR_MAX and codim <= rank)
+
+
+def _times_kernel(K, M):
+    r"""
+    ``K`` times a basis (columns) of the right kernel of the matrix ``M``
+    over ``QQ`` with independent rows: with columns ``P`` of ``M`` such
+    that ``M[:, P]`` is invertible (:func:`_column_profile`) and the others
+    ``F``, the kernel columns ``(-X; 1)``, ``X = M[:, P]^{-1} M[:, F]``, so
+    the product is ``K[:, F] - K[:, P] X``, a correction of rank ``|P|``.
+    For the few rows of a batch this is much cheaper than the product by the
+    whole kernel matrix (an annihilator of 1504 x 894 and 10 rows: 0.09 s
+    instead of 2.8 s).  Falls back to that product if every prime loses rank.
+
+    EXAMPLES::
+
+        sage: from vertex_algebras._keyed_spans import _times_kernel, _kernel_columns
+        sage: M = matrix(QQ, [[1, 2, 3, 4], [0, 1, 1/2, 0]])
+        sage: K = matrix(QQ, 5, 4, range(20))
+        sage: T = _times_kernel(K, M); T.dimensions()
+        (5, 2)
+        sage: T == K * _kernel_columns(M)
+        True
+
+    TESTS:
+
+    The same column space as the product by any kernel basis::
+
+        sage: set_random_seed(3)
+        sage: for n, m in [(1, 5), (3, 9), (8, 8), (10, 40)]:
+        ....:     M = random_matrix(QQ, n, m, num_bound=5, den_bound=4)
+        ....:     K = random_matrix(QQ, 30, m)
+        ....:     T = _times_kernel(K, M)
+        ....:     assert T.ncols() == m - n
+        ....:     assert T.column_space() == (K * M.right_kernel_matrix().transpose()).column_space()
+    """
+    Z = M._clear_denom()[0]
+    P = _column_profile(Z)
+    if P is None:
+        return K * _kernel_columns(M)
+    Ps = set(P)
+    F = [j for j in range(M.ncols()) if j not in Ps]
+    X = Z.matrix_from_columns(P).solve_right(Z.matrix_from_columns(F))
+    return K.matrix_from_columns(F) - K.matrix_from_columns(P) * X
 
 
 def _kernel_and_echelon(M):
@@ -1262,7 +1332,7 @@ class _Block:
         # stale until the state below is published (Ctrl-C: rebuilt on use)
         self._dense, self._rows, self._stale = True, {}, True
         # K's rows are the columns of M
-        self._K = (list(cols), K) if K.ncols() <= ANNIHILATOR_MAX else None
+        self._K = (list(cols), K) if _annihilator_fits(K.ncols(), A.nrows()) else None
         # the dense state from the same solve (M's columns are those of
         # _dense_build, its independent rows those of _independent()): no
         # rebuild, and the echelon form when its pivots are the profile
@@ -1324,7 +1394,7 @@ class _Block:
         the images (exact, the same choice as the elimination of the whole
         matrix).  ``K`` is then replaced by ``K`` times the kernel of the
         accepted images.  Returns ``None`` (nothing changed) when the
-        codimension exceeds :data:`ANNIHILATOR_MAX` or the ring is not
+        codimension does not fit (:func:`_annihilator_fits`) or the ring is not
         ``QQ``.
 
         EXAMPLES::
@@ -1364,7 +1434,7 @@ class _Block:
                 return None
             self._fresh()
             cols = list(self._cols)
-            if len(cols) - len(self._labels) > ANNIHILATOR_MAX:
+            if not _annihilator_fits(len(cols) - len(self._labels), len(self._labels)):
                 return None
             A = self._A
             if A is None:
@@ -1382,7 +1452,7 @@ class _Block:
                     seen.add(k)
                     newkeys.append(k)
         d, e = K.ncols(), len(newkeys)
-        if d + e > ANNIHILATOR_MAX:
+        if not _annihilator_fits(d + e, len(self._labels)):
             self._K = None
             return None
         nidx = {k: i for i, k in enumerate(newkeys)}
@@ -1409,7 +1479,7 @@ class _Block:
         Knew = K
         if prows:
             Kx = K.block_sum(matrix.identity(QQ, e)) if e else K
-            Knew = Kx * _kernel_columns(Phi.matrix_from_rows(prows))
+            Knew = _times_kernel(Kx, Phi.matrix_from_rows(prows))
             if Knew.ncols():
                 # primitive integral columns (the entries stay small)
                 Knew = _primitive_columns(Knew)
@@ -1947,6 +2017,56 @@ class _Block:
             ps.sort(key=self._key_order, reverse=True)
         return ps
 
+
+    def pivot_count_below(self, t):
+        r"""
+        The number of pivot keys ``k`` with ``key_order(k) < t`` (needs a
+        ``key_order``): the dimension of the part of the span on those keys.
+
+        A dense block over ``QQ`` with its annihilator ``K`` (an exact basis
+        of the annihilator of the span on the keys of ``K``) counts without
+        an echelon form: the vectors of the span on the keys ``W`` below
+        ``t`` are those ``x`` on ``W`` with ``x K = 0``, a space of dimension
+        ``|W| - rank K[W]`` (``K[W]`` the rows of ``W``, at most
+        :data:`ANNIHILATOR_MAX` columns).  The echelon form over ``QQ`` it
+        avoids costs seconds for each batch of a large span (Ext^1 of the
+        triplet algebra W(2,3), P(1) and W(7): 2165 of 4939 s).  Otherwise
+        the pivots are counted.
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._keyed_spans import _Block
+            sage: B = _Block(QQ, key_order=lambda k: k)
+            sage: B.insert({1: 1, 2: 1}, 'u'), B.insert({2: 1, 3: 1}, 'v')
+            (True, True)
+            sage: B.pivots(), [B.pivot_count_below(t) for t in range(5)]
+            ([3, 2], [0, 0, 0, 1, 2])
+
+        TESTS:
+
+        With the annihilator, the same counts as the pivots (dense blocks of
+        random spans, no echelon form computed)::
+
+            sage: set_random_seed(1)
+            sage: for n, m in [(60, 90), (80, 90), (90, 90)]:
+            ....:     B = _Block(QQ, key_order=lambda k: k)
+            ....:     vecs = [{k: QQ.random_element(3, 3) for k in sample(range(m), 6)} for _ in range(n)]
+            ....:     _ = B._dense_insert_many(vecs, list(range(n)), greedy=False)
+            ....:     assert B._dense and B._K is not None
+            ....:     B._E = None                     # (lazy: recomputed on use)
+            ....:     c = [B.pivot_count_below(t) for t in range(m + 1)]
+            ....:     assert B._E is None
+            ....:     ps = B.pivots()
+            ....:     assert c == [sum(1 for p in ps if p < t) for t in range(m + 1)]
+        """
+        order = self._key_order
+        if self._dense and self._K is not None:
+            kkeys, K = self._K
+            rows = [i for i, k in enumerate(kkeys) if order(k) < t]
+            if not rows or not K.ncols():
+                return len(rows)
+            return len(rows) - K.matrix_from_rows(rows).rank()
+        return sum(1 for p in self.pivots() if order(p) < t)
     def rows(self):
         r"""
         The rows of the reduced echelon form (raw dicts, pivot
@@ -2846,6 +2966,37 @@ class KeyedSpan:
         if self._key_order is not None:
             ps.sort(key=self._key_order, reverse=True)
         return ps
+
+    def pivot_count_below(self, t):
+        r"""
+        The number of pivot keys ``k`` with ``key_order(k) < t`` (needs a
+        ``key_order``): the dimension of the part of the span on those
+        keys, without an echelon form of a dense block over ``QQ`` (see
+        ``_Block.pivot_count_below()``).
+
+        EXAMPLES::
+
+            sage: from vertex_algebras._keyed_spans import KeyedSpan
+            sage: E = KeyedSpan(QQ, key_order=lambda k: k)
+            sage: E.insert_many([{1: 1, 2: 1}, {3: 1, 4: 1}, {1: 2, 2: 2}], 'abc')
+            [True, True, False]
+            sage: E.pivots(), [E.pivot_count_below(t) for t in range(6)]
+            ([4, 2], [0, 0, 0, 1, 1, 2])
+
+        TESTS::
+
+            sage: set_random_seed(2)
+            sage: for K in [QQ, GF(101)]:
+            ....:     E = KeyedSpan(K, key_order=lambda k: k)
+            ....:     for _ in range(3):
+            ....:         _ = E.insert_many([{k: K.random_element() for k in sample(range(150), 5)}
+            ....:                            for _ in range(40)], greedy=False)
+            ....:     ps = E.pivots()
+            ....:     assert [E.pivot_count_below(t) for t in range(151)] == [sum(1 for p in ps if p < t) for t in range(151)]
+        """
+        if self._key_order is None:
+            raise ValueError('pivot_count_below needs a key_order')
+        return sum(b.pivot_count_below(t) for b in self._blocks)
 
     def rows(self):
         r"""

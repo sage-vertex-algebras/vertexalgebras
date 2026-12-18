@@ -82,6 +82,11 @@ change.
   are built in C++ (with the exact module actions still from Python):
   Ext^1(P(5), W(5)) modulo a prime in 36 minutes instead of 12.7 hours,
   with the same equations and peak memory (about 30 GB).
+  Over QQ, the bound after each batch of equations is counted without an
+  echelon form, and spans keep an exact basis of their annihilator for
+  larger codimensions, updated by a correction of the rank of each batch:
+  Ext^1(P(1), W(7)) exactly in 23 minutes, about 2.8 times faster, with
+  half the peak memory (13 GB).
 
 ### Fixed
 
