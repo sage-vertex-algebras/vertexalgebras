@@ -51,6 +51,15 @@ change.
   nondegenerate (e.g. to show that a module is self-contragredient). Ranks
   exact over the rationals or mod a prime (`modulus=p`, still an upper
   bound).
+- **Top quotients of induced modules** (`vertex_algebras.top_quotient_module`):
+  `M.top_quotient()` for a module induced from a (higher) Zhu algebra
+  module is the quotient by the largest submodule meeting the top levels
+  trivially, computed degree by degree from lowering data by a C++ engine
+  (threads; over the rationals and prime fields), with neither the PBW basis
+  of the induced module nor the relations of a quotient vertex algebra. For
+  a simple top this is the simple module; for a non-simple top it can be a
+  projective cover, for example P(0) of the triplet algebras W(2) and
+  W(2, 3) from a Jordan block of L_0 on the top.
 
 ### Changed
 

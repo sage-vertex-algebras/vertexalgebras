@@ -22,6 +22,7 @@ py.install_sources(
   'quotient_vertex_algebra.py',
   '_keyed_spans.py',
   'tensor_product_vertex_algebra.py',
+  'top_quotient_module.py',
   'universal_vertex_algebra.py',
   'vertex_algebra.py',
   'vertex_algebra_categories.py',
@@ -48,7 +49,7 @@ py.install_sources(
 # The C++ engines: Cython wrappers (sharing _engine_base.pxi) of headers in
 # this directory (_engine_base.hpp and one per engine).
 foreach name : ['_universal_engine', '_lattice_engine', '_tensor_engine',
-                '_linear_algebra_engine', '_module_engine']
+                '_linear_algebra_engine', '_module_engine', '_lowering_engine']
   py.extension_module(name, name + '.pyx',
     override_options: ['cython_language=cpp'],
     include_directories: include_directories('.'),
