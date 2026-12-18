@@ -85,6 +85,7 @@ AUTHORS:
 - Simon Wood (2026): initial version
 """
 
+import math
 import time
 
 import numpy as np
@@ -165,6 +166,93 @@ def _add_sym(out, s, c=1):
         _add(o, vec, c)
         if not o:
             del out[var]
+
+
+def _int_form(s, ids, pairs):
+    r"""
+    A symbolic ``f``-part ``{unknown: raw dict}`` over ``QQ`` as ``(D,
+    {id: int})``: the pairs ``(unknown, key)`` numbered by ``ids`` (pairs
+    not seen yet are added to ``ids`` and to the list ``pairs``), integer
+    entries with the common denominator ``D`` (a positive int); ``None``
+    when it is zero.  One flat dict with int keys: the parts have about two
+    keys per unknown, so nested dicts spent most of their time on the
+    unknowns, and tuple keys hash again on every lookup.
+
+    TESTS::
+
+        sage: from vertex_algebras.module_ext_by_definition import _int_form
+        sage: ids, pairs = {}, []
+        sage: _int_form({'x': {'a': 1/2, 'b': 3}, 'y': {'c': -2/3}}, ids, pairs)
+        (6, {0: 3, 1: 18, 2: -4})
+        sage: pairs
+        [('x', 'a'), ('x', 'b'), ('y', 'c')]
+        sage: _int_form({}, ids, pairs) is None
+        True
+    """
+    if not s:
+        return None
+    D = 1
+    for vec in s.values():
+        for x in vec.values():
+            q = int(QQ(x).denominator())
+            if q != 1:
+                D = math.lcm(D, q)
+    z = {}
+    for var, vec in s.items():
+        for k, x in vec.items():
+            t = (var, k)
+            i = ids.get(t)
+            if i is None:
+                i = ids[t] = len(pairs)
+                pairs.append(t)
+            z[i] = int(QQ(x) * D)
+    return D, z
+
+
+def _sum_int_forms(terms, pairs):
+    r"""
+    ``sum c * s`` for pairs ``(c, (D, z))`` of a rational ``c`` and the
+    :func:`_int_form` of an ``f``-part ``s = z / D`` (ids of ``pairs``), as
+    a symbolic ``f``-part over ``QQ``: the terms over one common
+    denominator, summed in Python ints on int keys, and divided once at the
+    end (Ext^1 of the triplet algebra W(2,3), P(1) and W(7), exactly: 1118
+    -> 775 s, the stage of the nonlinear OPEs 620 -> 280 s; nested dicts of
+    ints with tuple keys gave 948 s).
+
+    TESTS::
+
+        sage: from vertex_algebras.module_ext_by_definition import _int_form, _sum_int_forms
+        sage: ids, pairs = {}, []
+        sage: s = _int_form({'x': {'a': 1/2, 'b': 3}, 'y': {'c': -2/3}}, ids, pairs)
+        sage: t = _int_form({'x': {'a': -1/2}, 'z': {'d': 5/7}}, ids, pairs)
+        sage: _sum_int_forms([(2/5, s), (2/5, t)], pairs)
+        {'x': {'b': 6/5}, 'y': {'c': -4/15}, 'z': {'d': 2/7}}
+        sage: _sum_int_forms([(1, s), (-1, s)], pairs)
+        {}
+    """
+    if not terms:
+        return {}
+    L = 1
+    for c, (D, z) in terms:
+        L = math.lcm(L, D * int(QQ(c).denominator()))
+    out = {}
+    get = out.get
+    for c, (D, z) in terms:
+        mult = int(QQ(c) * (L // D))
+        for i, v in z.items():
+            x = get(i, 0) + mult * v
+            if x:
+                out[i] = x
+            else:
+                del out[i]
+    r = {}
+    for i, x in out.items():
+        var, k = pairs[i]
+        o = r.get(var)
+        if o is None:
+            o = r[var] = {}
+        o[k] = QQ(x) / L if L != 1 else QQ(x)
+    return r
 
 
 def _weight_lattice(X):
@@ -599,6 +687,7 @@ class _Ext1Equations:
             (True, {}, {})
         """
         self._num, self._F, self._cmod, self._Nmat = None, {}, {}, {}
+        self._Fz, self._zids, self._zpairs = {}, {}, []   # integer forms of the symbolic F memo
         self._fx = None
         self._idx_red = self._rows_red = None
         self.field = QQ
@@ -1094,6 +1183,28 @@ class _Ext1Equations:
         self._F[t] = r
         return r
 
+    def Fz(self, key, n, m):
+        r"""
+        The :func:`_int_form` of :meth:`F` (symbolic ``f``-parts; memoized,
+        ``None`` for zero; :class:`_Beyond` above the cap).
+
+        TESTS::
+
+            sage: import vertex_algebras as va
+            sage: from vertex_algebras.module_ext_by_definition import _Ext1Equations, _presentation_data
+            sage: V = va.Virasoro(QQ, 3/7, conformal_vector='L'); M = V.verma_module(2)
+            sage: e = _Ext1Equations(*_presentation_data(V, None)[:2], M, M, 2, 3, 2, [])
+            sage: e.Fz(((0, 0),), 1, ((), 0))
+            (1, {0: 1})
+            sage: e._zpairs
+            [((0, 1, ((), 0), ((), 0)), ((), 0))]
+        """
+        t = (key, n, m)
+        r = self._Fz.get(t, False)
+        if r is False:
+            r = self._Fz[t] = _int_form(self.F(key, n, m), self._zids, self._zpairs)   # _Beyond: not stored
+        return r
+
     def F_vec(self, key, n, vec):
         r"""
         The ``f``-part of ``key_(n) (0, vec)``.
@@ -1107,6 +1218,10 @@ class _Ext1Equations:
             sage: e.F_vec(((0, 0),), 1, {((), 0): 2})
             {(0, 1, ((), 0), ((), 0)): {((), 0): 2}}
         """
+        if self._num is None:
+            Fz = self.Fz
+            return _sum_int_forms([(c, z) for m, c in vec.items()
+                                   for z in (Fz(key, n, m),) if z is not None], self._zpairs)
         out = {}
         for m, c in vec.items():
             self._adds(out, self.F(key, n, m), c)
@@ -1202,6 +1317,10 @@ class _Ext1Equations:
             sage: e.F_el({((0, 0),): 2, (): 1}, 1, ((), 0))
             {(0, 1, ((), 0), ((), 0)): {((), 0): 2}}
         """
+        if self._num is None:
+            Fz = self.Fz
+            return _sum_int_forms([(c, z) for key, c in d.items()
+                                   for z in (Fz(key, n, m),) if z is not None], self._zpairs)
         out = {}
         memo, F, adds = self._F, self.F, self._adds
         for key, c in d.items():
@@ -1692,6 +1811,7 @@ class _Ext1Equations:
                 rows[piv] = a
         self._num, self._idx_red, self._rows_red = p, idx, rows
         self._F, self._cmod, self._Nmat = {}, {}, {}                                # the symbolic memo is useless now
+        self._Fz, self._zids, self._zpairs = {}, {}, []
         Pi = matrix(K, Vw, r)
         for v in range(Vw):
             a = rows.get(v)
@@ -2111,6 +2231,7 @@ class _Ext1Equations:
         if nbad:
             return False, 'more primes needed: the lift fails %d first stage equations' % nbad
         self._F, self._Nmat = {}, {}
+        self._Fz, self._zids, self._zpairs = {}, {}, []
         # 2. the independent equations of the last stage, exactly
         rk = len(ids)
         Erows = {n: [] for n in range(rk)}
@@ -2125,6 +2246,7 @@ class _Ext1Equations:
                 if any(a):
                     rows[v] = a
             self._rows_red, self._F, self._Nmat = rows, {}, {}
+            self._Fz, self._zids, self._zpairs = {}, {}, []
             for eid, nks in byeid.items():
                 e = dict(self._rows_of(self._eq(eid)))
                 for n, k in nks:

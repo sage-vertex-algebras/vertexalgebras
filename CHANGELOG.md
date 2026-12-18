@@ -86,8 +86,10 @@ change.
   echelon form, and spans keep an exact basis of their annihilator for
   larger codimensions, updated by a correction of the rank of each batch;
   the equations of several batches are inserted together while they
-  cannot bring the bound to 0: Ext^1(P(1), W(7)) exactly in 19 minutes,
-  about 3.5 times faster, with half the peak memory (12 GB).
+  cannot bring the bound to 0; the sums of memoized parts of the equations
+  run in Python integers over a common denominator: Ext^1(P(1), W(7))
+  exactly in 13 minutes, about 5 times faster, with half the peak memory
+  (13 GB).
 
 ### Fixed
 
